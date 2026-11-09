@@ -488,7 +488,7 @@ Without the parentheses, `where $it | str starts-with 'test'` ends the condition
 Keep a closure for a predicate held in a variable: `where $pred`.
 
 A bare boolean column is a row condition too, but write it as a `$it` cell path: `where $it.valid`, `where not $it.valid`.
-The bare form (`where valid`) runs, and the topiary grammar cannot parse it, so the whole file stops formatting.
+The bare form (`where valid`, and since 0.117 `where a and b`) runs, and the topiary grammar cannot parse it, so the whole file stops formatting.
 `$it.valid` gives the same rows and the same errors, null included.
 Not `where valid == true` / `where valid == false`: `== false` silently drops the rows where `valid` is null, where `not` raises an error.
 
@@ -580,19 +580,21 @@ export def parse-markdown-to-blocks []: string -> table<block_index: int, row_ty
     ...
 }
 
-# Multiple return types (no commas)
-export def run [
-    file: path
-]: [nothing -> string nothing -> nothing nothing -> record] {
+# One signature per input type (no commas)
+export def trim-all []: [string -> string list<string> -> list<string>] {
     ...
 }
 ```
+
+The rows are for different input types.
+Two rows with the same input make the parser check a typed body against both: a body `'x'` under `[nothing -> string nothing -> record]` fails with `expected record, but command outputs string`.
+Several outputs for one input go in `oneof` instead: `]: nothing -> oneof<string, record, nothing>`.
 
 A command that returns a value or null declares `oneof<T, nothing>`, not `any`: `]: nothing -> oneof<string, nothing>`.
 `any` was the only choice before `oneof` existed; keep it for a value that really can be of any type, or a pass-through of the input.
 When `error make` is the last statement of the body (also after an early `return`), the parser rejects an output type that does not allow `error` (`string`, `nothing`, `oneof<string, nothing>`) with `output_type_mismatch`; declare `oneof<string, nothing, error>` there instead of falling back to `any`.
 An `error make` inside an `if`, `match` or `try` branch does not trigger it.
-On 0.116.2 `oneof` is checked at parse time only: a command declared `-> oneof<string, nothing>` that returns an int raises no runtime error.
+On 0.117, as on 0.116, `oneof` is checked at parse time only: a command declared `-> oneof<string, nothing>` that returns an int raises no runtime error.
 
 ### @example Attributes
 
@@ -822,7 +824,7 @@ Two limits:
 - It has to be written at the call site, so it fixes code you control.
   A third-party module that spells the name bare still breaks; the answer there is to not take the builtin's name.
 
-**On `alias "core length" = length`:** `std/assert` uses that instead, and it works, but it is not the modern answer — those aliases date to 2023-05-27 (`3005fe10e`), while `%` arrived in 0.112, and `nu-std` uses `%` nowhere.
+**On `alias "core length" = length`:** `std/assert` uses that instead, and it works, but it is not the modern answer — those aliases date to 2023-05-27 (`3005fe10e`), while `%` arrived in 0.112, and `nu-std` first used `%` in 0.117, for `%metadata` in `std/util`, after a user's alias of `metadata` broke it (source-checked, #19224).
 Prefer `%`; it needs no declaration, survives being copied into another file, and says at the call site which command is meant.
 
 ### Const for Static Data

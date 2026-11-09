@@ -2,7 +2,8 @@
 
 Nushell 0.116 added the `tui` command family ([#19025](https://github.com/nushell/nushell/pull/19025)).
 It builds a picker, a small form or a multi-pane browser from a pipeline, with no Rust project.
-Everything below was checked against Nushell 0.116.2; 0.116.1 changed streams, borders and titles.
+The examples below were run on Nushell 0.117.
+0.116.1 changed streams, borders and titles; 0.117 changed what a closure follows, and the colors.
 
 ## When to use it
 
@@ -50,7 +51,7 @@ tui textbox --id name | tui run | get values.name
 Every widget takes `--id` and `--focus`.
 `tui table`, `tui tree`, `tui select`, `tui log`, `tui preview`, `tui search` and `tui textbox` take `--title`, which replaces the default name on the border: `tui table --title files` draws `files (12)`.
 These and `tui box` take `--border` (see *Colors and borders*).
-The list widgets, `tui label`, `tui log` and `tui progress` also take `--data` and `--from`; `tui preview` takes `--from`.
+The list widgets, `tui label`, `tui log` and `tui progress` also take `--data` or `--from`, not both (see *Data flow*); `tui preview` takes `--from`.
 
 ## Layout
 
@@ -86,12 +87,12 @@ Missing entries are `1fr`; `--ratio 60` means `--sizes [60% 1fr]`.
 
 ## Data flow
 
-Each widget shows the first of these that exists:
+A widget with a closure or `--from` shows what it gets from the row it follows (see below).
+Any other widget shows the first of these that exists:
 
 1. its own `--data`, or the value piped into it inside a child list (`[(ls | tui table)]`);
-2. what its `--from` source produced;
-3. the data of the nearest container above it;
-4. the outer pipeline's data.
+2. the data of the nearest container above it;
+3. the outer pipeline's data.
 
 ```nushell
 ls | tui split [ (tui table) (tui tree) ] | tui run            # both read ls
@@ -105,7 +106,7 @@ tui split [ (tui table --data (ps)) (tui table --data (ls)) ] | tui run  # the s
 - A stream keeps about its newest 100,000 rows; `tui log --max-lines` raises the limit.
 - A `tui` value saved with `let` reads its stream on the first run; a later run shows the same rows of a finished stream.
 - A hook that returns data replaces the piped data for the rest of the run, and no more rows arrive from the stream.
-- Data piped into a child list whose widgets all have `--data` is an error: `piped data has no widget to show it`.
+- Data piped into a child list that no widget shows is an error, `piped data has no widget to show it`: every widget there has its own `--data` (`tui split [([x] | tui table --data [a])]`), or, since 0.117, follows a row with a closure.
 - When the TUI closes, a still-running external command is stopped.
 
 `--from <id>` makes a widget follow the highlighted row of a table, tree or select, with a closure over that row:
@@ -117,6 +118,34 @@ $env.config.keybindings | tui split [(tui table) (tui preview {|row| $row.event 
 ```
 
 `tui preview` reads its closure by arity: no parameter transforms the file text (`$in`), one parameter gets the row and nothing is read from disk.
+
+Without `--from`, a closure follows the focused table, tree or select, else the nearest one.
+Since 0.117 it also follows one on another `tui tab` page when the shown page has none; 0.116 drew the widget empty:
+
+```nushell
+[{name: alpha} {name: beta}]
+| tui tab pick [(tui table)]
+| tui tab detail [(tui label {|row| $'row: ($row.name)' })]
+| tui debug --keys [down '2'] | get screen | lines | get 1
+# => row: beta
+```
+
+- `--data`, and `--value` on `tui progress`, cannot be combined with `--from` or a closure (v0.117): `Incompatible parameters.`, labelled `use either --data or --from/a closure, not both` (`--value` for `tui progress`).
+  0.116 accepted the pair: `tui label` showed the closure output and ignored `--data`, and `tui log` showed `--data` and ignored the closure.
+- Inside a child list, a widget with a closure shows the closure output, not the data piped into the child list (v0.117).
+- A closure on `tui label`, `tui log`, `tui table`, `tui tree` or `tui progress` with nothing to follow is an error at the widget's builder (v0.117).
+  0.116 drew the widget empty and hid the piped data.
+  `tui preview` with a closure still draws without an error.
+  `tui run` raises the error before it needs a terminal, so a script sees it too.
+
+```nushell
+try { [a b c] | tui log {|row| $'got ($row)' } | tui debug } catch {|e| $e.msg }
+# => nothing for the closure to follow
+```
+
+The same error comes when the only candidates also follow a row: a widget never follows another follower.
+`--from` that names the widget itself fails with `a widget cannot follow itself`.
+`--from` that names a text box, a label or another widget without rows fails with `--from must name a table, tree, or select`.
 
 ## Hooks
 
@@ -189,15 +218,30 @@ tui label 'Delete everything?' | tui button Yes | tui button No | tui debug --ke
 ## Colors and borders
 
 `$env.config.tui` holds the styles (`config nu --doc` documents them):
-`border`, `border_focused`, `highlight`, `selected`, `status_bar`, `button`, `title_bar`, `muted`, `progress`, `tab_inactive`, `tab_active`, `header`.
+`border`, `border_focused`, `highlight`, `selected`, `status_bar`, `button`, `title_bar`, `muted`, `progress`, `tab_inactive`, `tab_active`, `header`, `surface`, `backdrop`.
 
 ```nushell
 $env.config.tui.highlight = {fg: magenta, attr: b}
 ```
 
+- In any color slot, `default` is the terminal's own color; before 0.117 a `bg: default` still gave a near-black fill (measured under `tui run` in a pseudo-terminal).
+- Since 0.117 `tui` draws on the terminal's own background, so text reads on a light terminal too.
+  0.116 filled every widget with near-black `#121216`, and the area around a `--dialog` with `#08080c`.
+- `surface` (behind the widgets) and `backdrop` (around a `--dialog`) set that fill.
+  0.116 read them too; 0.117 changed their defaults to the terminal background and lists them in `$env.config.tui`.
+  They use only a fill color: the `bg` of a record, or a bare color.
+  To keep the 0.116 look:
+
+```nushell
+$env.config.tui.surface = {bg: "#121216"}
+$env.config.tui.backdrop = "#08080c"
+```
+
+- `tui debug` paints plain text with no colors, so check a color change with `tui run` in a real terminal.
+
 `--border <name>` sets the outline of one widget; `$env.config.tui.border_type` sets the default for all of them, menu dropdowns and dialog frames included.
 The names are the `table --theme` names: `single` (the default), `rounded`, `double`, `heavy`, `basic`, …
-`none` and `default` are errors; `frameless` draws no lines but keeps the one-cell margin and the title.
+As a border name, `none` and `default` are errors, unlike `default` as a color; `frameless` draws no lines but keeps the one-cell margin and the title.
 
 ```nushell
 [a b] | tui table --border rounded | tui debug --size [30 5] | get screen

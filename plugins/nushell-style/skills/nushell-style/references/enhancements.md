@@ -1,4 +1,4 @@
-# New Nushell Features for Better Scripts (0.100 → 0.116)
+# New Nushell Features for Better Scripts (0.100 → 0.117)
 
 Modern idioms and new capabilities to improve existing Nushell code.
 Version noted as `(v0.NNN)`.
@@ -74,19 +74,38 @@ ls **/*.rs
 | metadata access {|m| print $m.peek; $in }
 ```
 
-### `run` — scripts as pipeline stages (v0.114)
+### `run` — scripts as pipeline stages (v0.114, checked arguments v0.117)
 
 A `.nu` script can now sit in the middle of a pipeline.
 The script body is the transform (implicit `$in` as usual), or a `def main` entry point if defined.
-Execution is isolated — the script's definitions don't leak into the session.
-Resolution: cwd / `NU_LIB_DIRS` / explicit path (not `PATH`).
+The path resolves at parse time, like `source`: against the directory of the calling script (the cwd for `nu --commands` and the REPL), then `NU_LIB_DIRS`, never `PATH`.
 
 ```nushell
 # shout.nu contains just:  str uppercase
-'Hello Nushell!' | run shout.nu | str camel-case
+'Hello Nushell!' | run shout.nu | str camel-case   # => helloNushell
 
 # re-running a file that changes on disk: use --full-reparse
 watch . --glob=*.nu | each { run --full-reparse ./test.nu }
+```
+
+Since 0.117 `run` checks the arguments against `main` the way a direct call does, and keeps the script's definitions inside it.
+
+- An unknown flag, an extra positional argument and a value of the wrong type are errors.
+  0.116 dropped them silently.
+- `--flag=value` works; 0.116 dropped it.
+- There is no conversion to the parameter type, unlike `nu script.nu`: quote a number for a `string` parameter.
+- `run`'s own flags go before the path; after the path, `-f` and `--help` go to `main`.
+- A list spread never carries flags: a `main` with a rest parameter gets `--foo` as a plain value, and a `main` without one rejects the spread (`Cannot spread a list into this command`).
+  Spread a record to pass flags.
+- The script's commands and constants, `main` included, stay inside it.
+  On 0.116 they stayed defined in the caller (a `let` leaked only its name: reading it failed at run time), and a `main` from `run` ran a second time when the calling script ended.
+
+```nushell
+# greet.nu:  def main [--name: string, --count: int = 1] { $"($name) x($count)" }
+run greet.nu --name=ana                          # => ana x1   (0.116: " x1")
+run greet.nu ...{name: ana, count: 3}            # => ana x3
+try { run greet.nu --count abc } catch {|e| $e.msg }   # => Can't convert to int.  (0.116: " xabc")
+try { run greet.nu --name 23 } catch {|e| $e.msg }     # => Can't convert to string.
 ```
 
 ---
@@ -122,6 +141,33 @@ try { error make 'boom' } finally {|e| print $e.msg }       # prints boom, then 
 Before 0.116 this was not reliable: after `return` the statements after `try` still ran, `break` and `continue` skipped `finally`, and an inner `finally` was skipped when an outer `catch` handled the error.
 Scripts that must run on 0.115 or older cannot rely on `finally` for cleanup in those cases.
 
+### `try` with external commands (v0.117)
+
+Since 0.117 an external inside `try` streams to the next command as it does outside `try`.
+
+- A `try` with no `catch` and no `finally` does not wait for the external and ignores its exit code.
+  So `complete` after it gets the exit code, and `try { ^cmd | lines } | first 3` stays lazy (0.116 hung on an endless producer).
+- With `catch`, the commands after a failing external inside `try` process its output before `catch` runs.
+  Put `collect` right after the external to check its exit code first.
+- `try … finally` passes the output of an external that succeeds on: `complete`, `save --stderr` and `tee --stderr` after it see stdout, stderr and the exit code.
+  A failing external is not caught without `catch`: after `finally` it fails the pipeline, and `complete` never runs.
+  `finally {|v| … }` gets stdout as a string.
+
+```nushell
+try { ^sh -c 'echo hi; exit 3' } | lines           # => [hi]   (0.116: null)
+try { ^sh -c 'exit 3' } | complete                 # => {stdout: "", stderr: "", exit_code: 3}
+                                                   #    (0.116: Complete only works with external commands)
+try { ^sh -c 'echo a; exit 3' | lines | each {|x| print $'side ($x)'; $x } } catch { 'caught' }
+# => side a, then caught   (0.116: caught only)
+try { ^sh -c 'echo a; exit 3' | collect | lines | each {|x| print $'side ($x)'; $x } } catch { 'caught' }
+# => caught   (collect checks the exit code first)
+try { ^sh -c 'echo out; echo err >&2' } finally { } | complete
+# => {stdout: "out\n", stderr: "err\n", exit_code: 0}   (0.116: internal error: stderr should not exist)
+```
+
+When `catch` handles a failed external, its stderr is now printed, also after `| ignore`; 0.116 dropped it.
+On 0.116, `try { ^cmd } catch { … } | ignore` also ran `catch` when a successful external wrote to stderr.
+
 ### Simplified `error make` (v0.110)
 
 ```nushell
@@ -150,9 +196,10 @@ error make {
 ### `first --strict` / `last --strict` (v0.109)
 
 Error on empty input instead of returning nothing.
+Since 0.117 the error is `nu::shell::access_empty_content` ("Cannot access empty content."), also for a stream or binary; before it was `access_beyond_end` ("Row number too large (empty content).").
 
 ```nushell
-[] | first --strict  # => error (instead of silent null)
+try { [] | first --strict } catch {|e| $e.details.code }   # => nu::shell::access_empty_content
 ```
 
 ### Catch error record: structured access (v0.100, reworked v0.114)
@@ -168,6 +215,49 @@ Since 0.114 each label also carries a `location` record — file name plus file-
 ---
 
 ## Data Manipulation
+
+### `record where` / `each` / `walk` / `apply` — fields without `transpose` (v0.117)
+
+These replace the `transpose key value | … | transpose --header-row --as-record` round trip.
+Each also takes a table and works on every row.
+
+- `record where` keeps fields by a row condition on `key` and `value`, or by a closure `{|k v| … }`.
+  With `--keys` or `--values` the condition gets only that part as `$it`; put the flag before the condition.
+- `record each {|k v| … }` returns the new entry as `{newkey: value}` or `[newkey value]`, or `null` to drop the field.
+- `record walk {|value path| … }` runs on every leaf of a nested record and gets its cell path.
+  `--containers` also visits nested records and lists; `--no-lists` passes a list whole.
+- `record apply {field: {closure}}` converts the named fields and leaves the rest; `--strict` errors on a field the input does not have.
+
+```nushell
+{a: 1, b: 2, c: 3} | record where value > 1                       # => {b: 2, c: 3}
+{NU_LOG: debug, HOME: /home/me} | record where key starts-with NU_ # => {NU_LOG: debug}
+{a: 1, b: 2} | record each {|k v| {($k | str uppercase): ($v * 10)} }   # => {A: 10, B: 20}
+
+{db: {host: prod, password: hunter2}, api: {token: abc}}
+| record walk {|v path| if ($path | to text) =~ 'password|token' { '***' } else { $v } }
+# => {db: {host: prod, password: ***}, api: {token: ***}}
+
+[{name: a, size: '1'} {name: b, size: '2'}] | record apply {size: {into int}}
+# => [[name, size]; [a, 1], [b, 2]]
+```
+
+### `get ...$paths` — several paths from a list (v0.117)
+
+`get` no longer needs a first cell path, so a list of paths spreads in (0.116: `missing_positional`).
+Several literal paths, `get db.host name`, worked before too.
+A spread always returns a list, one value per path.
+A string in the list is one column name, so `'db.host'` looks for a column with a dot in its name.
+Build nested paths as `$.db.host` literals, or with `split row . | into cell-path`.
+
+```nushell
+let cfg = {db: {host: h1, port: 5432}, name: app}
+let paths = [$.db.host $.name]
+$cfg | get ...$paths                                      # => ["h1", app]
+$cfg | get ...(['db.port'] | each { split row . | into cell-path })   # => [5432]
+$cfg | get ...[$.db.host $.nope?]                         # => ["h1", null]
+```
+
+`get` with no argument returns its input (on 0.116 a parse error), or errors with `Pipeline empty` when there is no input.
 
 ### `merge deep` — nested record merging (v0.101)
 
@@ -250,6 +340,14 @@ $data | group-by color category --to-table
 # => table with columns: color, category, items
 ```
 
+Since 0.117 the `--to-table` key columns keep their type; before they were display strings.
+Two filesizes that print alike (`1MB`, `1.001MB`) are now two groups, and `"true"` and `true` too.
+The record form without `--to-table` still uses string keys.
+
+```nushell
+[{n: 1} {n: 2} {n: 1}] | group-by n --to-table   # => [[n, items]; [1, [[n]; [1], [1]]], [2, [[n]; [2]]]]   (0.116: n was "1", "2")
+```
+
 ### `group-by --prune` (v0.112)
 
 Remove the grouping column from results.
@@ -258,17 +356,35 @@ Remove the grouping column from results.
 $table | group-by category --prune
 ```
 
-### `uniq-by --keep-last` (v0.111)
+### `uniq-by --keep-last` (v0.111), `uniq --keep-last` (v0.117)
+
+The last occurrence wins, in the position of the first.
 
 ```nushell
-[[fruit count]; [apple 9] [apple 2] [pear 3]] | uniq-by fruit --keep-last
-# => apple 2, pear 3
+[[fruit count]; [apple 9] [pear 3] [apple 2]] | uniq-by fruit --keep-last
+# => [[fruit, count]; [apple, 2], [pear, 3]]
+```
+
+`uniq --keep-last` (`-l`) shows a difference only where equal values can differ, as with `--ignore-case`:
+
+```nushell
+[Apple apple APPLE pear] | uniq --ignore-case               # => [Apple, pear]
+[Apple apple APPLE pear] | uniq --ignore-case --keep-last   # => [APPLE, pear]
 ```
 
 ### `join --prefix` / `--suffix` (v0.111)
 
 ```nushell
 $left | join $right key --suffix '_right'
+```
+
+### `join --anti` — rows with no match (v0.117)
+
+Keeps the left rows whose join column has no match on the right — the same as `where col not-in $right.col`.
+
+```nushell
+let orders = [[id user]; [1 ana] [2 bob] [3 eve]]
+$orders | join --anti [[user]; [bob]] user   # => [[id, user]; [1, ana], [3, eve]]
 ```
 
 ### `drop column --left` (v0.111)
@@ -303,6 +419,13 @@ The closure runs on every leaf value inside nested records and lists, not on the
 ```nushell
 {a: {b: 1, c: [2 3]}, d: 4} | update cells --recursive { $in * 10 }
 # => {a: {b: 10, c: [20, 30]}, d: 40}
+```
+
+Since 0.117 the columns to change follow the closure as plain names, like in `select`; `--columns [..]` still works, with a deprecation warning.
+
+```nushell
+[[name val1 val2]; [foo 1 4] [bar 8 3]] | update cells { $in * 2 } val1 val2
+# => [[name, "val1", "val2"]; [foo, 2, 8], [bar, 16, 6]]
 ```
 
 ### `default` fills nested fields (v0.116)
@@ -391,6 +514,18 @@ Closures still work for anything longer.
 [1sec 1min 1hr] | all ($it | describe) == 'duration'   # => true
 ```
 
+### Row conditions: bare column names after `and` / `or` / `xor` (v0.117)
+
+A bare name after a logical operator is a column now, in `where`, `any`, `all`, `take while` and the rest.
+0.116 read it as a string.
+
+```nushell
+[{a: true, b: true} {a: true, b: false}] | where a and b   # => [[a, b]; [true, true]]
+# 0.116: The 'and' operator does not work on values of type 'string'.
+[{a: false, b: false}] | where not a and not b             # => [[a, b]; [false, false]]
+# 0.116: Can't convert to boolean.
+```
+
 ### `take while` / `take until --include` (v0.115, row conditions v0.116)
 
 `--include (-i) $n` keeps `n` more items after the point where the stream would have stopped — the usual "and the row that ended it" case.
@@ -427,10 +562,10 @@ open --raw file.7z | chunks 10MiB | enumerate | each {|c|
 }
 ```
 
-### Math commands on records with list columns (v0.115)
+### Math commands on records with list columns (v0.115), on table columns (v0.117)
 
-Reducing commands (`math avg/sum/product/max/min/median/mode/stddev/variance`) and element-wise ones (`math abs/cbrt/ceil/floor/sqrt/round/log`) now handle a record whose columns are lists, including uneven lengths.
-An optional cell path restricts the operation to named columns; the rest pass through untouched.
+Reducing commands (`math avg/sum/product/max/min/median/mode/stddev/variance`) and element-wise ones (`math abs/cbrt/ceil/floor/sqrt/round/log`) handle a record whose columns are lists, including uneven lengths.
+On a record, an optional cell path restricts the operation to named columns; the rest pass through untouched.
 
 ```nushell
 {alice: [0.1 0.6 0.2] bob: [0.8 0.3 0.2 0.9]} | math avg
@@ -438,6 +573,14 @@ An optional cell path restricts the operation to named columns; the rest pass th
 
 {alice: [1 2 3] bob: [4 5 6]} | math avg alice
 # => {alice: 2.0, bob: [4, 5, 6]}
+```
+
+Since 0.117 a reducer with column names on a **table** reduces those columns across all rows and returns one record, like `select <cols> | math <op>`.
+0.116 returned the table unchanged.
+A table column that holds lists is now an error (`Input type not supported`); for the old row-by-row result use `update a { math sum }`.
+
+```nushell
+[[a b c]; [1 10 x] [2 20 y]] | math sum a b   # => {a: 3, b: 30}
 ```
 
 ---
@@ -492,6 +635,33 @@ A closure that declares a parameter when the regex has no group fails with `Miss
 
 ```nushell
 $data | find 'term' --no-highlight  # no ANSI in output
+```
+
+### `find --only-matching` — the matched text only, like `grep -o` (v0.117)
+
+Each match is one item of a flat list, so a pattern that occurs twice in one string gives two items.
+
+```nushell
+'error 404, then 500' | find --only-matching --regex '\d{3}'   # => ["404", "500"]
+[[n]; ['id 12'] ['id 7']] | find --only-matching --regex '\d+'  # => ["12", "7"]
+['foo bar' 'Foo baz'] | find --only-matching --ignore-case foo  # => [foo, Foo]
+```
+
+### `path relative-to --walk-up` (v0.117)
+
+Without the flag, a path that is not under the base is an error.
+
+```nushell
+'/a/b/c' | path relative-to '/a/d/e' --walk-up   # => ../../b/c
+'/a/b/c' | path relative-to '/a/d/e'            # error: The argument path is not a parent of the input path.
+```
+
+### `detect type` reads durations (v0.117)
+
+```nushell
+'1hr 3min' | detect type   # => 1hr 3min (a duration; 0.116 kept the string)
+'+42' | detect type        # => 42
+' 5ns' | detect type       # => " 5ns" — padded strings stay strings
 ```
 
 ### `char eol` — platform line ending (v0.103)
@@ -571,7 +741,7 @@ Also new in 0.115:
 - `into semver` accepts a list, and a cell path to convert in place: `$nu.os-info | into semver kernel_version`, `["1.2.0" "0.3.12"] | into semver`.
 - A single semver no longer renders as a one-row table, and semver values print in `cyan_bold`.
 
-Note: semver is a custom value, so `to nuon` on it fails — and `try` does not catch that error (0.115.1 and 0.116; run on 0.116.0 and on a build after 0.116.1).
+Note: semver is a custom value, so `to nuon` on it fails — and `try` does not catch that error (0.115.1 to 0.117; run on 0.116.0 and on the 0.117 release commit).
 A closure fails the same way, so the trap is `to nuon` on any value it cannot write, not semver alone.
 When `to nuon` is not the last statement of the `try` body, no error shows at all.
 Convert with `into string` or `into record` before serializing; `to json` already writes it as a string.
@@ -583,9 +753,56 @@ Since 0.116 `into string` on a semver is typed as `string`, so it also fits a ty
 
 ### `date from-human` (v0.104)
 
+The text comes as pipeline input; an argument is a parse error.
+It ignores a 12-hour time such as `6pm` without an error and keeps the current time of day — write `18:00`.
+
 ```nushell
-date from-human 'next Friday at 6pm'
+'friday 18:00' | date from-human        # => next Friday, 18:00
+'next Friday at 6pm' | date from-human  # => next Friday, at the current time of day
 ```
+
+Since 0.117 `into datetime` also reads relative dates such as `tomorrow 10am` and `3 days ago`, with GNU `date -d` rules that differ from `date from-human` in places; `migration.md` has the differences.
+
+### `into datetime`: IANA zones, `--formats` (v0.117)
+
+`--timezone` takes any zone from `date list-timezone` now (0.116: `Type mismatch`).
+It applies to integer timestamps and to `--format` input; in a free-form string, write the zone into the string.
+
+```nushell
+1745000000000000000 | into datetime --timezone America/New_York   # => 2025-04-18T14:13:20-04:00
+'2025-04-18 04:04:32 America/New_York' | into datetime            # => 2025-04-18T04:04:32-04:00
+'@1745000000' | into datetime                                     # => 2025-04-18T18:13:20+00:00
+```
+
+Impossible dates are errors now, and February 29 of a leap year reads right:
+
+```nushell
+'2000-02-29' | into datetime   # => 2000-02-29T00:00:00+00:00   (0.116: 2000-02-28)
+'2026-02-30' | into datetime   # error: Unable to parse datetime   (0.116: 2026-02-28, no error)
+```
+
+`into datetime --formats` lists every format read without `--format`, each with an example.
+Its columns are `Recognized_Format`, `Format`, `Kind` and `Description`; `Kind` is one of `standard`, `date`, `datetime`, `time`, `zone`, `variant`, `relative`, `timestamp`.
+
+```nushell
+into datetime --formats | where Kind == relative | get Recognized_Format
+```
+
+### `older-than` / `newer-than` — filter by age (v0.117)
+
+`ls | where modified older-than 2wk` replaces `where modified < ((date now) - 2wk)`.
+With a datetime on the right they work like `<` and `>`.
+Both are strict, and `null` on either side gives `null`.
+A duration on the right reads the clock, so that form cannot run in a `const`; a datetime on the right can.
+
+```nushell
+let rows = [[name modified]; [old ((date now) - 30day)] [new ((date now) - 1day)]]
+$rows | where modified older-than 2wk | get name   # => [old]
+$rows | where modified newer-than 2wk | get name   # => [new]
+2023-06-01 older-than 2024-01-01                   # => true
+```
+
+`(date now) < 2day` is still a parse error; since 0.117 its help suggests `older-than`.
 
 ### `into datetime` from record (v0.104)
 
@@ -638,6 +855,41 @@ date list-timezone | where timezone == Asia/Kolkata   # => [[timezone, offset]; 
 def foo [param: oneof<binary, string>] { .. }
 ```
 
+Since 0.117 a literal goes to the non-string type it matches, whatever the order: with `oneof<string, int>`, `5` arrives as an int (0.116: a string).
+`migration.md` covers what that changes for existing commands.
+
+### Type aliases: `type Name = …` (v0.117)
+
+A name for a type, usable wherever a type annotation goes: parameters, flags, rest and closure parameters, input/output types, `let`/`mut`/`const`.
+A type alias can use another one.
+Help, `scope commands` and errors show the expanded type.
+
+```nushell
+type Point = record<x: float, y: float>
+type Polygon = list<Point>
+def first-x [poly: Polygon]: nothing -> float { $poly.0.x }
+first-x [{x: 1.5, y: 2.0}]   # => 1.5
+```
+
+The check is strict: a record literal with `int` fields does not fit `record<x: float, y: float>`, and the parser rejects it (`expected list<record<x: float, y: float>>, found list<record<x: int, y: int>>`).
+
+- A type alias is visible from its definition to the end of its block; define it before use.
+- A module exports one with `export type`.
+  A bare `use geo` does not import it: write `use geo Point`, `use geo [Point]` or `use geo *`.
+- `hide Point` hides it; `scope modules` lists a module's aliases in the `type_aliases` column.
+- `type` is a parser keyword now, so a command, alias or extern named `type` is a parse error (`Can't use parser keyword`).
+
+### Custom value types in signatures (v0.117)
+
+A custom value type such as `semver` is a valid parameter and input/output type now (0.116: `unknown type`).
+A string does not convert to it on the way in: convert with `into semver` before the call.
+Plugin types such as `polars_dataframe` work the same way (release notes only).
+
+```nushell
+def bump [v: semver]: nothing -> semver { $v | semver bump minor }
+bump ('1.2.3' | into semver) | into string   # => 1.3.0
+```
+
 ### `@deprecated` attribute (v0.105)
 
 ```nushell
@@ -664,6 +916,17 @@ A list adds `length` and `value`, a record adds `columns` and has no `value`, a 
 ```nushell
 const val = [a b c] | get 2  # works at parse time
 ```
+
+### `first` / `last` in `const` (v0.117)
+
+```nushell
+const LEVELS = [debug info warn]
+const DEFAULT = $LEVELS | first   # => debug
+const TOP2 = $LEVELS | last 2     # => [info, warn]
+```
+
+On 0.116 both were `Not a const command`.
+`1.. | last` is an error now (`Incorrect value.`, labelled `Range must be bounded`); 0.116 hung on it.
 
 ### `external_arg` parameter type (v0.115)
 
@@ -801,6 +1064,20 @@ http get --unix-socket /var/run/docker.sock http://localhost/containers/json
 
 `http` error messages now carry the response body — usually the API's actual explanation — instead of just the status line.
 
+### Custom `from <ext>` converters, IPv6 hosts (v0.117)
+
+`http` converts a response with a custom `from <ext>` command, as `open` does.
+For a `text/plain` response the extension comes from the URL; otherwise from the content type, `application/x-foo` → `from foo` (source-checked).
+0.116 failed with `Internal error: can't run custom command with 'run'`.
+
+```nushell
+def "from kv" []: string -> record { lines | split column '=' k v | transpose --header-row --as-record }
+http get http://localhost:8000/data.kv   # served as text/plain "a=1\nb=2" => {a: "1", b: "2"}
+```
+
+A URL with an IPv6 host, such as `http://[::1]:8000/`, works now (0.116: `DNS Error`).
+Zone IDs such as `http://[fe80::1%eth0]/` are accepted too (release notes only).
+
 ---
 
 ## Completions
@@ -849,11 +1126,28 @@ def ls [] { echo 'custom' }
 %ls  # => real ls output
 ```
 
-### Dynamic `%` sigil dispatch (v0.113) — last resort
+### Dynamic `%` sigil dispatch (v0.113, flags v0.117) — last resort
 
 `%$cmd` and `%($cmd)` resolve the builtin to invoke at runtime, multi-word names included.
 **Only builtins are eligible.**
 A custom command, an alias and an external all fail with `Command not found` — verified for each.
+
+Since 0.117 the call is checked like a direct call.
+An unquoted `--flag` goes to the builtin as a flag, and a record spread passes computed flags.
+An unknown flag, a missing value and an extra positional argument are errors.
+`--` is no longer passed on, and a list spread into a command without a rest parameter is an error.
+On 0.116 the flags were dropped or passed as plain values, with no error.
+
+```nushell
+let cmd = 'sort'
+[1 3 2] | %$cmd --reverse             # => [3, 2, 1]   (0.116: [1, 2, 3])
+[1 3 2] | %$cmd ...{reverse: true}    # => [3, 2, 1]
+let sr = 'str replace'
+'a-b-c' | %$sr --all '-' '_'          # => a_b_c       (0.116: error)
+```
+
+To pass a flag-like string as a value, quote it: `%$cmd '--foo'`.
+`migration.md` lists the calls that break.
 
 Because the command is unknown at parse time, a bare cell-path argument is read as a column name.
 The fix is the `$.a.b` literal, which carries its own structure (see "Cell-Paths Are Values" in `patterns.md`):
@@ -893,12 +1187,25 @@ const this_file = path self
 const this_dir = path self .
 ```
 
-### Background jobs (v0.103)
+### Background jobs (v0.103, `--auto-kill` v0.117)
 
 ```nushell
 job spawn { long-task | save result.txt }
 job list
 job kill $id
+```
+
+The background jobs of a script or of `nu --commands` end when it exits.
+Only the job's own child process is stopped: a grandchild, such as the `sleep` in `job spawn { ^sh -c 'sleep 30; echo x' }`, keeps running after the script, on 0.116 and 0.117 alike.
+A plain exit killed the job's external on 0.116 too (run on both); 0.117 also ends them after Ctrl-C (not run: needs an interactive Ctrl-C).
+
+`job spawn --auto-kill` (`-k`) marks a job that `exit` in the REPL may kill without the "background jobs still running" warning (release notes only: the warning is REPL-only).
+`job list` shows the mark in an `auto_kill` column:
+
+```nushell
+job spawn --auto-kill { sleep 10min }
+job spawn { sleep 10min }
+job list | sort-by id | select id auto_kill   # => [[id, auto_kill]; [1, true], [2, false]]
 ```
 
 ### Inter-job messaging (v0.104)
@@ -908,13 +1215,29 @@ job kill $id
 job recv                        # blocks until a message arrives
 ```
 
-### `unlet` (v0.110)
+### `unlet` (v0.110, constants v0.117)
 
 ```nushell
 let big = open huge.csv
 # ... process ...
 unlet $big
 ```
+
+A later `$big` is a runtime error (`Variable not found`).
+
+Since 0.117 `unlet` on a constant hides its name for the rest of the block, so a later `$C` is a parse error.
+A command body that read the constant before keeps its value.
+0.116 accepted `unlet $C` and changed nothing.
+
+```nushell
+const C = 5
+def show [] { $C }
+unlet $C
+show   # => 5
+# $C   # parse error: variable not found   (0.116: 5)
+```
+
+`unlet $in` is an error.
 
 ### `explore regex` — interactive regex TUI (v0.109)
 
@@ -1000,6 +1323,36 @@ match $dir {
 }
 ```
 
+### `match` list patterns: `..` / `..$rest` at any position (v0.117)
+
+Items before the rest pattern match the start of the list, items after it match the end.
+0.116 ignored the items after `..` silently, so `[.., 'done']` matched `[build test]`.
+Two rest patterns in one list pattern are a parse error.
+
+```nushell
+match [1 2 3 4] { [$first, ..$middle, $last] => $middle }   # => [2, 3]   (0.116: [2, 3, 4])
+match [build test] { [.., 'done'] => 'finished', _ => 'running' }   # => running   (0.116: finished)
+match [a] { [$x, ..$mid, $y] => 'two or more', _ => 'short' }      # => short
+```
+
+### `@structured` — an extern that returns data (v0.117)
+
+`@structured [args] { decode }` on an `extern` adds the arguments and decodes the output whenever Nushell uses it: piped into an internal command or saved with `let`.
+To the terminal, `print`, a file, `complete`, `ignore` or another external, the command runs as written.
+`^git status` always runs as written.
+
+```nushell
+@structured [--porcelain] { lines | parse --regex '^(?<status>..) (?<file>.+)$' }
+extern "git status" []
+
+git status | where status =~ M | get file   # runs `git status --porcelain` => ["a.txt"]
+let s = git status                          # => [[status, file]; [" M", "a.txt"], ["??", "b.txt"]]
+git status                                  # git's own text
+```
+
+The arguments go before the user's own, so a format flag the user passes can break the decode; use `^` then.
+The `nushell-completions` skill covers externs in full.
+
 ### `tui` — small terminal interfaces from a pipeline (v0.116)
 
 A family of builder commands (`tui table`, `tui select`, `tui textbox`, `tui split`, `tui button`, …) that pipe into `tui run`.
@@ -1049,8 +1402,10 @@ ls | to nuon --list-of-records --indent 2
 Omit the optional commas — handy when generating NUON for diff-friendly inclusion in source files.
 
 ```nushell
-{a: 1 b: 2} | to nuon --no-commas
+{a: 1 b: 2} | to nuon --no-commas   # => {a: 1 b: 2}
 ```
+
+Since 0.117 `--raw` together with `--no-commas` is an error (`Incompatible parameters`); 0.116 wrote the corrupt `{a:1b:2}`.
 
 ### `to nuon --pretty` and aligned table columns (v0.114)
 
@@ -1120,6 +1475,36 @@ Without `--force`, a missing parent is still an error (`Directory not found`).
 'hi' | save --force build/out/report.txt   # creates build/out/ first
 ```
 
+### `from dotenv` / `to dotenv` — `.env` files (v0.117)
+
+`open` reads `.env`, `.env.local` and `prod.env` as a record, and `save` writes a record to them as dotenv text.
+The parser handles comments, `export`, quotes, multiline values and `${VAR}` expansion from earlier keys or the environment.
+It runs no commands: `$(…)` and backticks stay text.
+`to dotenv` joins a `PATH` list with the path separator and quotes values that need it.
+
+```nushell
+# .env:  export HOST=example.org / PORT=8080 / URL="http://${HOST}:${PORT}"
+open .env | get URL                  # => http://example.org:8080   (0.116: open gave raw text)
+open .env | load-env                 # loads the variables
+{A: 'x y', PATH: ['/bin' '/usr/bin']} | to dotenv
+# => A='x y'
+# => PATH=/bin:/usr/bin
+```
+
+`load-env`, `with-env` and `FOO=bar cmd` now apply `$env.ENV_CONVERSIONS`, so a string `PATH` becomes a list.
+A `.env` file that is not `KEY=value` lines now fails to open; read it with `open --raw`.
+`migration.md` covers both breaks.
+
+### `save` binds the flags of a custom `to <ext>` (v0.117)
+
+`save file.<ext>` calls a custom `to <ext>` command with its flag defaults bound.
+0.116 failed inside the converter with `Variable not found` for a flag with a default.
+
+```nushell
+def "to tsvx" [--sep: string = "\t"]: table -> string { each { values | str join $sep } | str join "\n" }
+[[a b]; [1 2]] | save --force out.tsvx   # out.tsvx holds "1\t2"
+```
+
 ### `to md --list` (v0.110)
 
 ```nushell
@@ -1127,15 +1512,27 @@ Without `--force`, a missing parent is still an error (`Directory not found`).
 [a b c] | to md --list none      # plain text (old behavior)
 ```
 
-### `to md` escapes pipe in cells (v0.108)
+### `to md` table cells: `|` escaped (v0.108), line breaks as `<br>`, row order kept (v0.117)
 
 No more broken markdown tables from data containing `|`.
+Since 0.117 a line break in a cell is written as `<br>`, and rows with different columns stay in input order, with empty cells for the missing columns.
+
+```nushell
+[{a: 1, b: 2} {a: 3} {b: 4} {a: 5}] | to md
+# => | a | b |
+# => | --- | --- |
+# => | 1 | 2 |
+# => | 3 |  |
+# => |  | 4 |
+# => | 5 |  |
+# 0.116 moved the {a: 5} row before {b: 4}
+```
 
 ### `from md` — structured markdown parsing (v0.112, refined v0.113)
 
 ```nushell
 open README.md             # 0.113: concise human-friendly rows
-open README.md | from md --verbose  # full AST (type, position, attrs, children)
+open --raw README.md | from md --verbose  # full AST (type, position, attrs, children)
 open --raw README.md       # raw string
 ```
 
@@ -1410,6 +1807,8 @@ ls | metadata access {|m| error make {msg: 'bad' label: {text: 'here' span: $m.s
 glob * | wrap path | metadata set --path-columns [path]
 ```
 
+Since 0.117 `metadata <expr>` ignores pipeline input, so `[1] | each {|x| (metadata $x).span }` works; 0.116 failed with `Incompatible parameters`.
+
 ### Width-priority columns in `table` (v0.114)
 
 Tag columns that must keep their width when the terminal is narrow — untagged wide columns get truncated first:
@@ -1417,6 +1816,10 @@ Tag columns that must keep their width when the terminal is narrow — untagged 
 ```nushell
 ps --long | select name command pid | metadata set --table-width-priority-columns [pid]
 ```
+
+Since 0.117 the priority also holds under `table --expand`.
+One priority column keeps at least a third of the table width (or its natural width, when that is less); several priority columns share the room, so each can get less.
+A priority column does not bring back a column hidden behind `...`.
 
 ### `metadata access` closure can mutate caller env (v0.113)
 
@@ -1440,6 +1843,15 @@ Named gradients replace having to spell out start/end hex codes.
 ```nushell
 'banner' | ansi gradient --fgnamed rainbow
 ansi gradient --list   # show all named palettes
+```
+
+### `ansi opt` — shorter escape sequences (v0.117)
+
+Rewrites ANSI escapes in a string, binary or byte stream to a shorter form with the same look — for colored output saved to a file or sent over a slow link.
+
+```nushell
+let s = $"(ansi red)(ansi reset)(ansi red)a(ansi reset)"
+[($s | str length) ($s | ansi opt | str length)]   # => [19, 10]
 ```
 
 ---

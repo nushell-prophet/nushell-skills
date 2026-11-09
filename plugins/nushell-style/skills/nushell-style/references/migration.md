@@ -1,4 +1,4 @@
-# Nushell Migration Guide (0.100 → 0.116)
+# Nushell Migration Guide (0.100 → 0.117)
 
 When updating Nushell scripts, consult this reference for breaking changes, renamed commands, and new idioms.
 Versions noted as `(v0.NNN)`.
@@ -17,7 +17,9 @@ Versions noted as `(v0.NNN)`.
 - `into value` (type inference) → `detect type` — 0.108
 - `into value --columns` → `detect type --columns` — removed 0.112
 - `random dice` (built-in) → `use std/random; random dice` — removed 0.112
-- `filter` → `where` (accepts stored closures) — deprecated 0.105
+- `filter` → `where` (accepts stored closures) — removed 0.117 (deprecated 0.105).
+  A leftover `filter` now runs an external command of that name: ``Command `filter` not found``
+- `date format` → `format date` — the removal hint is gone in 0.117; `date now | date format '%Y'` is now `Extra positional argument`
 - `do -s` / `do -p` (short for `--ignore-shell-errors` / `--ignore-program-errors`) → `do --ignore-errors (-i)` — removed 0.104
 - `do --ignore-shell-errors` → `do --ignore-errors (-i)` — deprecated 0.101
 - `do --ignore-program-errors` → `do --ignore-errors (-i)` — deprecated 0.101
@@ -31,7 +33,9 @@ Versions noted as `(v0.NNN)`.
 
 ### Renamed Flags
 
-- `get`/`select`/`reject`: `--ignore-errors (-i)` → `--optional (-o)` — 0.106
+- `get`/`select`/`reject`: `--ignore-errors (-i)` → `--optional (-o)` — removed 0.117 (deprecated 0.106); `get -i b` is now `nu::parser::unknown_flag`
+- `get --sensitive (-s)` → drop it (cell paths are case-sensitive by default; `!` after a member makes it case-insensitive) — removed 0.117
+- `update cells --columns (-c) [a b] { ... }` → `update cells { ... } a b` (column names after the closure) — deprecated 0.117
 - `du`: `--all (-a)` → `--long (-l)` — 0.101
 - `watch`: `--debounce-ms` → `--debounce` (duration) — removed 0.112
 - `metadata set`: `--merge` → closure form — removed 0.112
@@ -90,6 +94,7 @@ mut x = 1
 - `has` / `not-has` — reverse-operand `in` / `not-in` (0.102)
 - `not-starts-with` — negated starts-with (0.108)
 - `not-ends-with` — negated ends-with (0.108)
+- `older-than` / `newer-than` — datetime age against a duration (`$d older-than 2wk`) or a datetime (0.117); see `enhancements.md`
 
 ```nushell
 # has — useful in where clauses
@@ -148,6 +153,24 @@ ls     # => duck
 %ls    # => real ls output
 ```
 
+### Flags in a dynamic `%$cmd` / `%($cmd)` call reach the builtin (v0.117)
+
+Before, a dynamic call dropped a flag or passed it on as a string.
+Now an unquoted flag-like word is a flag, so a flag the builtin does not have is an error; quote the word to pass a string.
+`--` is no longer passed on, and a list spread into a command with no rest parameter is an error (0.116 dropped it).
+The same holds for `run-external` called this way: `%$cmd echo -la` is now an unknown flag of `run-external`.
+
+```nushell
+let cmd = 'sort'
+[1 3 2] | %$cmd --reverse        # => [3, 2, 1]   (0.116: [1, 2, 3], the flag was ignored)
+let cmd = 'echo'
+# %$cmd --foo                    # 0.117: nu::parser::unknown_flag   (0.116: "--foo")
+%$cmd '--foo'                    # => --foo
+%$cmd -- --foo                   # => --foo   (0.116: [--, --foo])
+let cmd = 'first'
+# [1 2 3] | %($cmd) ...[2]       # 0.117: Cannot spread a list into this command   (0.116: 1)
+```
+
 ### `$nu` paths renamed (v0.110)
 
 ```nushell
@@ -168,14 +191,17 @@ Any script binding that name breaks at parse time — rename the variable.
 # error:  nu::parser::name_is_builtin_var — `ans` already a builtin variable
 ```
 
-### Parser keywords cannot be shadowed (v0.115)
+### Parser keywords cannot be shadowed (v0.115; `type` since v0.117)
 
 Defining a command whose name is a *parser keyword* (`def`, `let`, `if`, `where`, `use`, `export def`, …) is now `nu::parser::name_is_keyword`.
 This covers module exports and `use *` too.
 Ordinary built-in commands are still shadowable — that is what the `%` sigil is for.
+In 0.117 `type` became a keyword (it declares a type alias, see `enhancements.md`), so a command, alias or extern named `type` now fails the same way; rename it.
+On macOS a bare `type ls` no longer runs `/usr/bin/type`; write `^type ls` or `which ls` (release notes only).
 
 ```nushell
-# def def [] {}   # error: 'def' is a parser keyword
+# def def [] {}                 # error: 'def' is a parser keyword
+# def type [] { 'mine' }        # 0.117: Can't use parser keyword `type` as command name   (0.116: defined it)
 ```
 
 Related: a module named after a keyword may no longer export `main`, because the parser intercepts the call before the module can be reached (`nu::parser::keyword_shadow_module_main`).
@@ -221,6 +247,87 @@ A closure or `$closure` variable with nothing after it works as before.
 [1 2 3 4 5] | take while --include 1 {|x| $x < 3 }     # => [1, 2, 3]
 ```
 
+### `not` takes the precedence `help operators` lists (v0.117)
+
+`not` binds looser than a comparison and tighter than `and`/`or`, so `not $a == $b` is `not ($a == $b)`.
+Before, `not` took only the next value, and most such lines were a type error.
+For two bools the result is the same either way.
+It is different, with no error, when a bool is compared with a value of another type.
+
+```nushell
+[[name]; [abc] [xyz]] | where not name =~ b   # => [[name]; [xyz]]   (0.116: parse error)
+let flag = true
+not $flag == 'yes'                            # => true   (0.116: false, read as (not $flag) == 'yes')
+not true and false                            # => false  (unchanged)
+```
+
+### `-$x` and `-(expr)` negate the value (v0.117)
+
+Before, `-$x` was the string `"-$x"` and `-(2 + 3)` the string `"-5"`, with no error.
+This also holds for a flag's value and for an argument after `--`.
+Arguments to external commands are unchanged.
+
+```nushell
+let x = 5
+[-$x] | to nuon         # => [-5]   (0.116: ["-$x"])
+[-(2 + 3)] | to nuon    # => [-5]   (0.116: ["-5"])
+^echo -$x               # => -$x    (unchanged)
+```
+
+### Literals: new parse errors and new values (v0.117)
+
+These are now parse errors; the 0.116 result is in parentheses:
+
+- An int literal above the 64-bit range, `9223372036854775808` (a float); add `.0` to write a float
+- A filesize or duration literal that does not fit, `99999999999999999999kb` or `99999999999999999999ns` (the small units `b`, `kb`, `kib`, `ns`, `us` saturated to the maximum; the larger units were already a compile error)
+- A word in date form that is not a valid date, `2023-02-29` (ran as an external command)
+- `[1 2]]` (`[1, "2]"]`)
+- A record or table literal that names a field twice, `{a: 1, a: 2}` (a run-time error, so a branch that never ran passed)
+- In `def`: a repeated parameter or flag name, a repeated short flag, a positional parameter after `...rest`, and a `--help` flag (`def --wrapped` may still declare one)
+- An assignment to a `mut` variable inside a `where` closure, now `Capture of mutable variable` (the assignment never took effect)
+- `$C` after `unlet $C` on a constant: `unlet` hides `$C` for the rest of the block, so a later `$C` is `Variable not found` (`unlet` did nothing)
+
+These now give a different value:
+
+- `INF`, `Nan` and `Infinity` are strings (floats); write `inf`, `nan` or `NaN`
+- `-0x10` is `-16` (the string `"-0x10"`), and `+5sec` is a duration (ran as an external command)
+- `{true: 1}` is `{"true": 1}` (a parse error)
+- `[voilà#tag]` is `["voilà#tag"]`: inside brackets `#` starts a comment only after whitespace (`Unclosed delimiter`)
+- `1 in [1.0]` is `true` (a parse error), `2.0 in 1.0..2.0` is `true` (`false`), `[1.0 inf] | math max` is `inf` (`1.0`)
+
+### `alias` cannot hold a pipe or a redirection (v0.117)
+
+`alias q = ls | length` is now `nu::parser::cant_alias_expression`.
+Before, Nushell passed `|` and `length` to `ls` as arguments.
+Use `def` for a pipeline.
+
+```nushell
+# alias q = ls | length      # 0.117: Can't create alias to expression
+def q [] { ls | length }
+```
+
+### `hide` is block-scoped (v0.117)
+
+`hide` inside `do { }`, `if` or a command body now hides the name only in that block.
+Before, the name stayed hidden after the block ended.
+This is about custom commands: in a script, `hide` of a builtin hides nothing, on 0.116 and 0.117 alike (`do { hide length; [1 2] | length }` → `2`).
+
+```nushell
+def foo [] { 'foo' }
+do { hide foo }
+foo    # => foo   (0.116: Command `foo` not found)
+```
+
+### A module directory with a dot keeps its whole name (v0.117)
+
+For a directory `a.b/` that holds `mod.nu`, `use a.b` now makes the module `a.b`, so its commands are `a.b foo`; before, the module was `a` (`a foo`).
+Per the release notes, `overlay use a.b` gives the overlay `a.b`, and a directory `foo.nu/` is the module `foo.nu` (release notes only).
+
+```nushell
+use a.b
+a.b foo   # 0.116: a foo
+```
+
 ---
 
 ## Type System & Strictness
@@ -234,10 +341,24 @@ Now also enforced at run-time through `any`-typed intermediaries.
 
 Strings and globs are subtypes of each other — no more `cant_convert` when passing string to glob param.
 
-### `oneof<...>` type for parameters (v0.105)
+### `oneof<...>` type for parameters (v0.105; literals v0.117)
 
 ```nushell
 def foo [param: oneof<binary, string>] { .. }
+```
+
+Since 0.117, `string`, `path`, `directory`, `glob`, `cell-path`, `external_arg` and `any` get a literal only when no other listed type matches it, whatever the order.
+So a number goes to `int`, a bracket list to `list<...>`, and the original text is lost: `007` arrives as `7`.
+Quote a literal to keep its text.
+This also holds for defaults, for `list<oneof<...>>` elements and for `extern` parameters, which pass the converted value to the external.
+
+```nushell
+def f [x: oneof<string, int>] { $x | to nuon }
+f 5            # => 5     (0.116: "5", a string)
+f 007          # => 7     (0.116: "007")
+f '007'        # => "007"
+def g [x: oneof<string, list<string>>] { $x | describe }
+g [foo bar]    # => list<string>   (0.116: string)
 ```
 
 ### `describe` reports `datetime` (v0.104)
@@ -354,6 +475,17 @@ Labels additionally carry a `location` record (file name + file-relative `start`
 # after:  try { fail } catch {|e| $e.details }
 ```
 
+### `each`, `par-each` and `items` raise the closure's own error (v0.117)
+
+When the closure fails, `catch` now gets the closure's error, not the wrapper `Eval block failed with pipeline input`.
+So `$e.msg` is the closure's message, and `$e.details.code` is its code instead of `nu::shell::eval_block_with_input`.
+A `catch` that matched the wrapper no longer matches.
+
+```nushell
+try { [1 2] | each {|x| $x / 0 } } catch {|e| $e.msg }            # => Division by zero.   (0.116: Eval block failed with pipeline input)
+try { [1 2] | each {|x| $x / 0 } } catch {|e| $e.details.code }   # => nu::shell::division_by_zero
+```
+
 ### `std/iter scan` signature now matches `reduce` (v0.114)
 
 Initial value moves from positional to `--fold`; `--noinit` is gone — omitting `--fold` seeds with the first element (which stays in the output).
@@ -381,6 +513,30 @@ For `def --wrapped` and `extern` commands, `--` is still passed through unchange
 ```nushell
 def greet [--upper name] { if $upper { $name | str uppercase } else { $name } }
 greet -- -Alice   # "-Alice" is a positional value, not an unknown flag
+```
+
+### Closure calls count toward `recursion_limit` (v0.117)
+
+`do`, `each`, `where` and other closure calls (per the release notes, hooks too) now count toward `$env.config.recursion_limit` (default `50`), like command calls.
+A command that calls itself from inside a closure uses two levels per call, so with the default it stops at depth 25.
+Endless closure recursion is now `nu::shell::recursion_limit_reached`; 0.116 crashed with a stack overflow.
+
+```nushell
+def r [n: int] { if $n == 0 { 'ok' } else { do { r ($n - 1) } } }
+r 24   # => ok
+r 25   # error: nu::shell::recursion_limit_reached   (0.116: ok)
+$env.config.recursion_limit = 200   # raise it for deeper recursion
+```
+
+### `save` checks the input type of a custom `to <ext>` command (v0.117)
+
+When the input type of a custom `to <ext>` command does not cover the data, `save` now fails with `Input type not supported`.
+Before, `save` ran the converter anyway.
+Per the release notes, built-in `to` commands reject the same input as before, now with `Input type not supported` as the message (release notes only).
+
+```nushell
+def 'to foo' []: int -> string { 'x' }
+# {a: 1} | save out.foo   # 0.117: Input type not supported   (0.116: wrote "x")
 ```
 
 ---
@@ -461,12 +617,21 @@ http get --max-time 30sec $url   # was: --max-time 30
 # after:  => null
 ```
 
-### `glob`/`mv`/`cp`/`du` dotfile handling (v0.110)
+### `rm`/`mv`/`cp`/`du` dotfile handling (v0.110, v0.117)
+
+Since 0.110, `*` in `mv`, `cp` and `du` does not match dotfiles, and 0.116 `rm *` skips them too; `--all` includes them.
+Since 0.117 these four commands also skip files inside a hidden directory that a glob reaches: `rm **/*.txt` keeps `.hid/x.txt`, which 0.116 removed.
+A pattern whose own component starts with `.` still matches it (`rm .*.txt`, `rm .hid/*.txt`).
+`ls` and `glob` are unchanged: `glob **/*.txt` still lists `.hid/x.txt`.
 
 ```nushell
-# * no longer matches dotfiles in mv, cp, du
-cp --all * /tmp   # use --all to include dotfiles
+cp --all * /tmp            # include dotfiles
+rm **/*.txt                # 0.117: skips .hid/x.txt   (0.116: removed it)
+rm --all **/*.txt          # also inside hidden directories
 ```
+
+With the experimental `dc-glob` option, 0.117 gives these commands the same rules: before, `rm *` removed dotfiles there.
+Per the release notes, `dc-glob` also changes `**`, `{a,b}` and malformed patterns (release notes only).
 
 ### `open *.md` returns structured data (v0.112)
 
@@ -647,12 +812,38 @@ $rows | collect | to csv
 Paired with the `metadata set --datasource-ls` removal.
 Code that inspected `$result | metadata | get source` and matched `"ls"` needs another signal.
 
-### `into datetime` no longer parses human strings (v0.104)
+### `into datetime` and relative dates (v0.104, v0.117)
+
+0.104 moved human strings such as `next Friday` from `into datetime` to `date from-human`.
+Since 0.117 `into datetime` reads them again.
+`format date`, `date humanize` and `date to-timezone` read the same strings.
+These commands also read `@<unix seconds>`, ISO week dates, ordinal dates, `+ N days` and IANA zone names.
+0.116 rejected all of these with `Unable to parse datetime`.
 
 ```nushell
-# before: "next Friday" | into datetime
-# after:  "next Friday" | date from-human
+'@1745000000' | into datetime                              # => 2025-04-18T18:13:20+00:00
+'2025-W16-5' | into datetime | format date '%F'            # => 2025-04-18
+'2025-108' | into datetime | format date '%F'              # => 2025-04-18
+'2025-04-18 + 2 days' | into datetime | format date '%F'   # => 2025-04-20
+'2025-04-18 04:04:32 America/New_York' | into datetime     # => 2025-04-18T04:04:32-04:00
 ```
+
+Relative words in `into datetime` follow GNU `date -d`, not `date from-human`:
+
+- A weekday (`next friday`) is at midnight; `date from-human` keeps the current time of day
+- A bare unit is one unit from now: `'week' | into datetime` works, while `'week' | date from-human` is `Incorrect value.`
+- `in 2 days` reads only with `date from-human`
+
+Some strings changed value or stopped parsing:
+
+```nushell
+'1/1/70' | into datetime | format date '%Y'   # => 1970   (0.116: 2070); two-digit years now map to 1969-2068
+'-0500' | into datetime                       # => 1969-12-31T23:59:59.999999500+00:00, nanoseconds   (0.116: the year 500)
+# '2025-02-30' | into datetime                # 0.117: error   (0.116: 2025-02-28)
+# '3.14' | into datetime                      # 0.117: error   (0.116: a date in the year 3)
+```
+
+`detect type` reads none of the new forms: it calls the date parser only for strings that look like `Y-M-D`, `D-M-Y` or `M-D-Y` (source-checked), so `'@1745000000' | detect type` stays a string.
 
 ### `to md` formats lists as unordered (v0.110)
 
@@ -736,18 +927,164 @@ Strip separators before converting numbers written with them.
 '1,500' | str replace --all ',' '' | into float   # => 1500.0
 ```
 
+### `print` fails after a failing external (v0.117)
+
+When `^cmd` fails, `^cmd | print` now fails with the exit code of `^cmd`, as `^cmd | collect` already did.
+A script stops there, and nothing is written to stderr.
+Before, `print` hid the failure, and the script went on.
+`do --ignore-errors { ^cmd } | print` fails too.
+
+```nushell
+^false | print; print after                   # prints nothing, exit code 1   (0.116: prints "after", exit code 0)
+^sh -c 'exit 3' | print                       # exit code 3
+try { ^false | print } catch {|e| $e.msg }    # => External command had a non-zero exit code   (0.116: no error)
+^false | ignore; print after                  # prints "after": ignore still drops the failure
+^sh -c 'echo hi; exit 3' | complete | get stdout | print   # prints "hi" whatever the exit code
+```
+
+### `group-by --to-table` keeps the type of the key (v0.117)
+
+The group column now holds the original value with its type, not its display string.
+Values that print the same are now separate groups (`1MB` and `1.001MB`, `true` and `"true"`).
+A string compare against the key now matches nothing, with no error.
+Plain `group-by`, which returns a record, is unchanged: its keys are strings.
+
+```nushell
+[{n: 1} {n: 2} {n: 1}] | group-by n --to-table | get n                      # => [1, 2]   (0.116: ["1", "2"])
+[{n: 1} {n: 2} {n: 1}] | group-by n --to-table | where n == '1' | length    # => 0   (0.116: 1)
+[[size]; [1MB] [1.001MB]] | group-by size --to-table | length               # => 2   (0.116: 1)
+```
+
+### `math <op> <column>` on a table reduces the column (v0.117)
+
+`math sum`, `avg`, `product`, `max`, `min`, `median`, `mode`, `stddev` and `variance` with column arguments now reduce those columns over all rows and return one record, as `select <columns> | math <op>` does.
+Before, the operation ran on each cell of the column alone and returned the table: a number came back as itself (`avg` gave `1.0`, `stddev` gave `0.0`), and a list was reduced.
+That per-row form is now an error on a column of lists, so write `update <column> { math <op> }`.
+Record input is unchanged.
+
+```nushell
+[[a b]; [1 10] [2 20]] | math sum a              # => {a: 3}   (0.116: the table unchanged)
+[[a b]; [1 10] [2 20]] | math max a b            # => {a: 2, b: 20}
+# [[a]; [[1 2]] [[3 4]]] | math sum a            # 0.117: Input type not supported   (0.116: [[a]; [3], [7]])
+[[a]; [[1 2]] [[3 4]]] | update a { math sum }   # => [[a]; [3], [7]]
+```
+
+### `ps` has the same columns on every platform (v0.117)
+
+- `ps`: `pid ppid name user status cpu cpu_time mem` — `user` and `cpu_time` are new here, and `virtual` moved to `ps --long`
+- `ps --long` adds `virtual private command exe start_time user_id process_group_id session_id priority nice threads read written cwd environment`
+- `process_threads` → `threads`; `working` and `paged` are gone (`private` is the memory that only the process uses)
+- On Windows `user_sid` → `user_id` (release notes only)
+- A value that the platform or the process does not give is `null`; macOS and Windows now list processes they used to leave out (release notes only)
+
+The columns above were checked on Linux.
+`=~` on a `null` is an error, so drop the nulls first:
+
+```nushell
+# ps --long | where cwd =~ tmp            # 0.117: The '=~' operator does not work on values of type 'nothing'
+ps --long | compact cwd | where cwd =~ tmp
+ps | compact cpu | sort-by cpu | last 3
+```
+
+### `load-env`, `with-env` and `FOO=bar cmd` apply `ENV_CONVERSIONS` (v0.117)
+
+A string `PATH` set this way now becomes a list, as at startup.
+`--no-convert` sets the values as given.
+Per the release notes, these commands can now set `$env.config`, and they reject `PWD` in any letter case (release notes only).
+
+```nushell
+load-env {PATH: '/x:/y'}; $env.PATH | describe               # => list<string>   (0.116: string)
+PATH='/x:/y' do { $env.PATH | describe }                      # => list<string>   (0.116: string)
+load-env --no-convert {PATH: '/x:/y'}; $env.PATH | describe   # => string
+```
+
+### `open .env` parses the file as dotenv (v0.117)
+
+`open` on `.env`, `.env.local` and names like `prod.env` now returns a record of the `KEY=value` lines; 0.116 returned the text.
+Such a file that is not `KEY=value` lines, for example an autoenv shell script, now fails with `Error while parsing as dotenv`; read it with `open --raw`.
+`open .env | load-env` loads the variables; `from dotenv` is in `enhancements.md`.
+`save` now matches the extension in any letter case: `{a: 1} | save data.JSON` writes JSON (0.116: `Unsupported input`).
+
+```nushell
+# .env holds the lines FOO=bar and PATH=/a:/b
+open .env                # => {FOO: bar, PATH: "/a:/b"}   (0.116: the text)
+open --raw .env.local    # the text, whatever the file holds
+```
+
+### `join` errors when no row has the join column (v0.117)
+
+`join` now fails with `column_not_found` when the input or the right table has rows but none of them has the join column.
+Before, a misspelled column name gave an empty result.
+Per the release notes, an empty table, or one where only some rows lack the column, behaves as before (release notes only).
+
+```nushell
+# [[a b]; [1 2] [3 4]] | join [[a c]; [1 3] [4 5]] d   # 0.117: Cannot find column 'd'   (0.116: [])
+```
+
+### `query db` reports SQLite errors (v0.117)
+
+A failed statement, such as a `NOT NULL` or `UNIQUE` violation, is now an error; 0.116 returned an empty list.
+Per the release notes, a query that fails partway is an error instead of partial rows, and so is a failing table when `open` reads a database (release notes only).
+
+```nushell
+stor open | query db 'CREATE TABLE u (a INTEGER NOT NULL)'
+# stor open | query db 'INSERT INTO u (a) VALUES (NULL)'   # 0.117: Failed to query SQLite database   (0.116: [])
+```
+
+### `update cells` raises errors from its closure (v0.117)
+
+Before, an error in the closure became the cell value, and nothing failed until a command read that cell.
+
+```nushell
+# [[a b]; [1 x]] | update cells { $in * 10 } | get 0.a               # 0.117: error, '*' on a string   (0.116: 10)
+[[a b]; [1 x]] | update cells { try { $in * 10 } catch { null } }    # => [[a, b]; [10, null]]
+```
+
+### Duplicate column names and unknown alignments are errors (v0.117)
+
+`split column` with a repeated name, and `rename` to a name that already exists, now fail with `column_defined_twice`.
+Before, they made a table with two columns of one name.
+`fill --alignment` with an unknown value is now `invalid_value`; before, it aligned left.
+
+```nushell
+# 'a b' | split column ' ' x x               # 0.117: column_defined_twice   (0.116: [{x: a, x: b}])
+# [[a b]; [1 2]] | rename --column {a: b}    # 0.117: column_defined_twice   (0.116: [{b: 1, b: 2}])
+```
+
+### `detect type` leaves padded strings alone (v0.117)
+
+```nushell
+' 42' | detect type          # => " 42"   (0.116: Can't convert to int)
+'+42' | detect type          # => 42      (0.116: "+42")
+'2025-02-30' | detect type   # => "2025-02-30"   (0.116: 2025-02-28)
+```
+
+### `du` counts a hard-linked file once (v0.117)
+
+`du a b c` on three hard links to one file returns one row, for the first link; 0.116 returned three.
+Per the release notes, `ls --du` also counts such a file once in each listed directory (release notes only).
+
+### `run` keeps a script's definitions inside it (v0.117)
+
+After `run s.nu`, the commands and constants of `s.nu` are no longer defined in the caller (on 0.116 a `let` leaked only its name: reading it failed at run time).
+`run` also rejects arguments that `main` does not accept; see the `run` section of `enhancements.md`.
+
+```nushell
+run s.nu; helper   # 0.117: Command `helper` not found   (0.116: ran helper from s.nu)
+```
+
 ---
 
 ## New Commands & Idioms
 
 ### Replace old patterns
 
-- `"next Friday" | into datetime` → `"next Friday" | date from-human` — 0.104
+- `"next Friday" | into datetime` → `"next Friday" | date from-human` — 0.104 to 0.116 only; since 0.117 both read it, with different rules (see *`into datetime` and relative dates*)
 - `"123" | into value` → `"123" | detect type` — 0.108
 - `$table | into value` → `$table | update cells { detect type }` — 0.108
-- `$data | filter $f` → `$data | where $f` — 0.105
+- `$data | filter $f` → `$data | where $f` — 0.105; `filter` is removed in 0.117
 - `{ || } | to json` → `{ || } | to json --serialize` — 0.103
-- `get --ignore-errors key` → `get --optional key` — 0.106
+- `get --ignore-errors key` → `get --optional key` — 0.106; `--ignore-errors` is removed in 0.117
 - manual external completer match → `@complete fish-completer; extern git []` — 0.108
 - `def foo [x: string@completer_fn]` → `def foo [x: string@[a b c]]` (inline) — 0.108
 - `find ... | result` → `find --no-highlight ...` (strip ANSI) — 0.102
@@ -758,6 +1095,12 @@ Strip separators before converting numbers written with them.
 - `to yaml --compact-list-indent` → `to yaml` — 0.116
 - `take while {|x| ...} --include 1` → `take while --include 1 {|x| ...}` (flag before the condition; same for `take until`) — 0.116
 - `default 0 a.b` meant as a key with a dot → `default 0 "a.b"` (unquoted is now a nested path) — 0.116
+- `update cells -c [a b] { ... }` → `update cells { ... } a b` — 0.117
+- `alias q = ls | length` → `def q [] { ls | length }` — 0.117
+- `$env.config.keybindings = [...]` (meant to add) → `$env.config.keybindings ++= [...]`; same for `menus` — 0.117
+- `$t | math sum col` on a column of lists (per row) → `$t | update col { math sum }` — 0.117
+- `^cmd | print` that must survive a failing `^cmd` → `^cmd | complete | get stdout | print` — 0.117
+- `open .env` for the text of a non-dotenv file → `open --raw .env` — 0.117
 
 ### Background jobs (v0.103, experimental)
 
@@ -788,7 +1131,7 @@ def 'test add' [] { assert equal (1 + 1) 2 }
 
 Returns default for empty strings/lists/records/binary, not just null.
 
-### `try..catch..finally` (v0.111; semantics fixed v0.116)
+### `try..catch..finally` (v0.111; semantics fixed v0.116; externals v0.117)
 
 ```nushell
 try { risky } catch { handle } finally { cleanup }
@@ -810,6 +1153,18 @@ def g [] {
 }
 try { g } catch {|e| $e.msg }           # prints "cleanup", => boom
 try { 42 } finally {|x| print $x }      # prints 42, => 42
+```
+
+0.117 changes how `try` treats an external command; *`try` with external commands* in `enhancements.md` has the details:
+
+- With no `catch` and no `finally`, `try` passes the external's output on and ignores its failure
+- With `catch`, the commands after a failing external inside `try` process its output before `catch` runs; put `collect` right after the external to check its exit code first
+- After `try ... finally`, the next command gets the stdout and stderr of an external that succeeds, so `complete` and `save --stderr` work (0.116: internal error); a failing external still fails the pipeline, since there is no `catch`
+
+```nushell
+try { ^sh -c 'exit 3' } | complete     # => {stdout: "", stderr: "", exit_code: 3}   (0.116: Complete only works with external commands)
+try { ^sh -c 'echo notnum; exit 3' | lines | each { into int } } catch {|e| $e.msg }             # => Can't convert to int.   (0.116: External command had a non-zero exit code)
+try { ^sh -c 'echo notnum; exit 3' | collect | lines | each { into int } } catch {|e| $e.msg }   # => External command had a non-zero exit code
 ```
 
 ### `timeit --output` (v0.110)
@@ -884,6 +1239,25 @@ $env.config.filesize.precision = 1     # decimal places, or null
 - Hooks fields are non-optional, default to `[]` or `{}`
 - User autoload: `($nu.default-config-dir)/autoload/*.nu` sourced at startup (v0.102)
 
+### Assigning `$env.config.keybindings` or `$env.config.menus` replaces the list (v0.117)
+
+`$env.config.keybindings = [...]` and `$env.config.menus = [...]` now replace the whole list, the defaults included.
+The defaults hold the menus and keys for Tab completion, the history menu (Ctrl+R) and F1 help, so a config that assigns either list loses them.
+Before, Nushell merged the new list into the defaults.
+Add with `++=`; `config default` (new in 0.117, so a config that calls it does not parse on 0.116) returns the default config, so `(config default).keybindings` starts the list again from the defaults.
+Per the release notes, the same holds for `keybindings` or `menus` set inside `$env.config = {...}` (release notes only).
+
+```nushell
+$env.config.keybindings = [{name: my_binding, modifier: control, keycode: char_t, mode: emacs, event: {send: clearscreen}}]
+$env.config.keybindings | length                          # => 1   (0.116: 9, the 8 defaults and the new one)
+$env.config.keybindings = (config default).keybindings    # back to the 8 defaults
+$env.config.keybindings ++= [{name: my_binding, modifier: control, keycode: char_t, mode: emacs, event: {send: clearscreen}}]
+```
+
+An entry that Nushell cannot read is now rejected when it is assigned (`Encountered 1 error(s) when updating config`), and the old list stays.
+In `config.nu` the lines after the rejected assignment do not run, and `nu --config <file> --commands '...'` exits with code 1 without running the command.
+Before, the entry was accepted and the rest of the file ran.
+
 ### `PROMPT_*` not inherited (v0.103)
 
 `PROMPT_COMMAND` etc. from parent process are ignored.
@@ -909,7 +1283,8 @@ The full model — outputs, `fallback`, options — is in the `nushell-completio
 - Missing `sort` field defaults to `true` (was `false`) — 0.101
 - Custom completer `case_sensitive` inherits from config (was `true`) — 0.102
 - External completers no longer used for internal commands — 0.103
-- `positional: false` → `completion_algorithm: "substring"` — deprecated 0.104
+- `positional: false` in a completer's `options` → `completion_algorithm: "substring"` — removed 0.117 (deprecated 0.104).
+  A completer that still returns `positional: false` gets no warning and prefix matching, where 0.116 gave substring matching; with `$env.config.completions.algorithm` set, it gets that algorithm (source-checked)
 - `$env.config.completions.algorithm = "substring"` option — 0.104
 - External completer fallback requires `null` return (not any invalid value) — 0.102
 

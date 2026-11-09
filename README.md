@@ -21,7 +21,7 @@ Then install the plugins you want:
 ## Plugins
 
 - **nushell-completions** — teaches Claude Code to write Nushell completions: inline lists, custom completers, `extern` definitions, module naming rules.
-  Point it at `--help` output and it produces a ready-to-use completion file.
+  Point it at `--help` output and it produces a ready-to-use completion file, or starts from what `generate completions` (Nushell 0.117) writes.
 - **nushell-style** — opinionated Nushell style guide: pipeline patterns, command choices, formatting conventions, testing patterns.
   Activates automatically when editing `.nu` files.
 - **nushell-history** — inspects and rewrites the Nushell sqlite command history: `history --long | where ...` recipes and `nu-history-tools` mutation flows (retag cwd, remove entries).

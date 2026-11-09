@@ -112,6 +112,11 @@ def 'the endorsement reported belongs to the record signer' [] { ... }
 Measured: `'` `` ` `` `"` `(` `)` `[` `]` `|` `#` and an unbalanced `{` each take the file down.
 A balanced `{a: 1}` and a `$var` happen to survive, because the parser matches the longest defined command name first — but a name carrying a code fragment is bad naming whether or not it parses, and the next generator to read that name need not be so forgiving.
 
+Since 0.117 the `def` itself fails with `Command name not supported.` in two more cases, which 0.116 defined and could never call:
+
+- the first word is a number, a file size, a duration, a date or a range: `'2 items are merged'`, `'10kb file'`, `'1sec timeout'`, `'2024-01-01 report'`, `'1..3 range'`, `'nan handling'` — write `'merges 2 items'` (a word such as `null` or `true` is fine);
+- a space is doubled, leading or trailing: `'a  b'`, `'a b '`.
+
 Descriptive names are prose, and prose wants possessives and contractions.
 Rewrite them: `X's Y` → `the Y of X`, `doesn't` → `does not`, `cannot`/`is not` instead of `can't`/`isn't`.
 Say what is tested in words rather than pasting the value under test: `a record {a: 1} round-trips` → `a single-field record round-trips`.

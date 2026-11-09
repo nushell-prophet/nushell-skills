@@ -1,6 +1,6 @@
 ---
 name: nushell-style
-description: This skill should be used when writing, editing, reviewing, or debugging Nushell (.nu) files. Covers opinionated pipeline composition, command choices (where vs filter, match vs if/else, get --optional), formatting conventions (Topiary), type signatures, module structure, testing with nutest (unit tests, snapshot tests, @example attributes, coverage), NUON data format, the fancy-regex flavor behind =~ and --regex flags, toolkit.nu patterns, nu --ide-check debugging, the Nushell MCP server, the `tui` command family (pickers, forms and panes, tested headlessly with `tui debug`), and migration guide for updating scripts across Nushell versions (0.100–0.116: breaking changes, renamed commands, new idioms). Relevant when the user says "write nushell code," "review my .nu file," "nushell style," "nushell best practices," "format nushell," "nushell pipeline," "nutest," "NUON," "nushell regex," "lookahead," "lookbehind," "backreference," "nu --ide-check," "nushell MCP," "tui," "terminal UI," "picker," "tui debug," "update nushell script," "nushell breaking changes," or "nushell migration."
+description: This skill should be used when writing, editing, reviewing, or debugging Nushell (.nu) files. Covers opinionated pipeline composition, command choices (where vs each-if, match vs if/else, get --optional), formatting conventions (Topiary), type signatures, module structure, testing with nutest (unit tests, snapshot tests, @example attributes, coverage), NUON data format, the fancy-regex flavor behind =~ and --regex flags, toolkit.nu patterns, nu --ide-check debugging, the Nushell MCP server, the `tui` command family (pickers, forms and panes, tested headlessly with `tui debug`), and migration guide for updating scripts across Nushell versions (0.100–0.117: breaking changes, renamed commands, new idioms). Relevant when the user says "write nushell code," "review my .nu file," "nushell style," "nushell best practices," "format nushell," "nushell pipeline," "nutest," "NUON," "nushell regex," "lookahead," "lookbehind," "backreference," "nu --ide-check," "nushell MCP," "tui," "terminal UI," "picker," "tui debug," "update nushell script," "nushell breaking changes," or "nushell migration."
 ---
 
 # Nushell Code Style Guide
@@ -17,8 +17,8 @@ description: This skill should be used when writing, editing, reviewing, or debu
 - `references/toolkit.md` — toolkit.nu, repo utilities, commit conventions
 - `references/mcp.md` — Nushell as MCP server (`nu --mcp`), tools, persistent state
 - `references/tui.md` — the `tui` family: pickers, forms and panes from a pipeline, tested headlessly with `tui debug`
-- `references/migration.md` — breaking changes, renamed commands, new idioms (0.100 → 0.116)
-- `references/enhancements.md` — new features to improve existing scripts (0.100 → 0.116)
+- `references/migration.md` — breaking changes, renamed commands, new idioms (0.100 → 0.117)
+- `references/enhancements.md` — new features to improve existing scripts (0.100 → 0.117)
 
 ---
 
@@ -87,7 +87,25 @@ open x.md | save y.md                # ✗ silent — writes the parsed AST as a
 ```
 
 `hide 'from md'` turns the conversion off.
-In a script it covers the whole file: measured on 0.116, `open` calls on lines *above* a top-level `hide` also returned text — so put it at the top, where it reads as it runs.
+In a script it covers the whole file: measured on 0.116 and 0.117, `open` calls on lines *above* a top-level `hide` also returned text — so put it at the top, where it reads as it runs.
+Only a top-level `hide` works: inside `do { }` or a `def` body it leaves `open` converting, on both versions.
+
+## Agent Tip: Breaks in 0.117
+
+0.117 removed commands and flags that older code still uses, and the errors do not say "removed":
+
+```nushell
+$xs | where {|x| $x > 1 }            # ✓
+$xs | filter {|x| $x > 1 }           # ✗ External command failed — Command `filter` not found
+$rec | get --optional key            # ✓
+$rec | get -i key                    # ✗ The `get` command doesn't have flag `-i` (same in select, reject)
+```
+
+A failing external piped into `print` now fails the pipeline with its exit code, so `^grep pat file | print` stops a script when nothing matches.
+An `alias` cannot hold a pipe any more (`alias q = ls | length` → `Can't create alias to expression`): write a `def`.
+`$env.config.keybindings = [...]` and `$env.config.menus = [...]` now replace the whole list, Tab completion included: append with `++=`.
+
+See `references/migration.md` for the rest of the 0.117 breaks.
 
 ## Agent Tip: Two Parse Changes in 0.116
 
@@ -153,7 +171,7 @@ Leverage implicit features:
 
 ## Command Choices
 
-- Filtering — prefer `where`, avoid `filter` (deprecated since 0.105), `each {if} | compact`
+- Filtering — prefer `where`, avoid `each {if} | compact`; `filter` is removed since 0.117
 - List filtering — prefer `where $it =~ ...`, avoid `where { $in =~ ... }`
 - Parallel with order — prefer `par-each --keep-order`, avoid `par-each` (when order matters)
 - Pattern dispatch — prefer `match` expression, avoid long `if/else if` chains
@@ -430,7 +448,10 @@ Rephrase — a possessive always has an `of` form, and a contraction always has 
 
 Separate rule, same place it bites: since 0.115 a command name can never *be* a parser keyword.
 `def def`, `def if`, `def let` fail with `nu::parser::name_is_keyword`, and that covers module exports and `use *` too.
+Since 0.117 `type` is a keyword as well, so `def type` fails the same way.
 Ordinary builtins stay shadowable — `def ls` still works, and `%ls` reaches the real one.
+Since 0.117 a name whose first word reads as a value fails with `Command name not supported`, and so does a leading, trailing or double space: such a command could never be called.
+That catches test names: `def '2 items are merged'` and `def 'nan values'` fail, `def 'merges 2 items'` works.
 
 ---
 
