@@ -22,8 +22,9 @@ The user reads the handoff and the outcome as he reads the output of a shell com
 he looks for the same element in the same place every time.
 
 - The part of the reply that this skill writes is a column of rows.
-  Each row is one Markdown line: the label in backticks, then one line of value, `` `next` cmd-stack load 20261104-1530-check-the-branch ``.
-  The skeletons below show the rows as plain text; the reply puts each label in backticks.
+  The rows are one `text` block, and each line of it is one row, `│ <label> │ <value>`, `│ 👉 next │ cmd-stack load 20261104-1530-check-the-branch`, with the labels padded to one width.
+  The shared labels carry an emoji before the word: `🛑 stop`, `📦 state`, `🔎 proof`, `🔀 pick`, `❓ open`, `🟡 warn`, `🟢 go`, `👉 next`, `✅ done`; a label of one skill has none.
+  The skeletons below show the rows as plain text; the reply adds the borders, the padding and the emoji.
   The labels are in English; the free text of a value is in the language of the session.
 - A row prints only when it has a finding.
   A check that passed gets no row: a file that parses is the normal case.
