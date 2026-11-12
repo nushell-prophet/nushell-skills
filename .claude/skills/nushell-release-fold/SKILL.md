@@ -11,8 +11,9 @@ Read its message: it records what verification caught that reading alone missed.
 
 ## Replies
 
-The stops and the report, which prints after the landing of step 8, follow the global rule *A skill reply reads like shell output*.
-A stop has the shape of the global rule.
+The stops and the report, which prints after the landing of step 8, follow the section *Replies* of the skill `40-skill-authoring`.
+Before the first reply, load the skill `40-skill-authoring` with the Skill tool: this skill names only its own rows.
+A stop has the shape of `40-skill-authoring`.
 The steps that stop: step 1, for a missing release note or an old binary.
 
 The report has these rows, in this order:
