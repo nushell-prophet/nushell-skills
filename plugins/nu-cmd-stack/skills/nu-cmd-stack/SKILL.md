@@ -14,7 +14,9 @@ and runs the commands one by one with `ctrl+alt+k` and Enter.
 
 Use it where the user has [nu-cmd-stack](https://github.com/nushell-prophet/nu-cmd-stack) with `cmd-stack load`;
 cozy loads it in every interactive nu out of the box, from `~/repos/nu-cmd-stack/cmd-stack`.
-A command for another machine — for example, the host of a container — goes as a code block.
+A command for another machine — for example, the host of a container — does not go in a stack file: the folder of the stacks and the history that `cmd-stack runs` reads are on this machine.
+Write it as a [dotnu](https://github.com/nushell-prophet/dotnu) embeds script in a folder that both machines see; in cozy, that is the workspace.
+The user runs `dotnu embeds-update <file>` there, and the output lands in the file as `# =>` lines for you to read.
 
 ## Replies
 
