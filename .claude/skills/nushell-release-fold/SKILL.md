@@ -9,6 +9,36 @@ A skill that teaches a stale Nushell is worse than no skill: the agent states th
 Before starting, find the previous fold-in in git history: `git log --grep='fold Nushell' master` for the landed commit, `git tag --list 'archive/nushell-skills/*'` for its per-step history.
 Read its message: it records what verification caught that reading alone missed.
 
+## Replies
+
+The stops and the report, which prints after the landing of step 8, follow the global rule *A skill reply reads like shell output*.
+A stop has the shape of the global rule.
+The steps that stop: step 1, for a missing release note or an old binary.
+
+The report has these rows, in this order:
+
+```text
+fold      <versions> → <branch> · <N> commits
+binary    <the nu that verified: path, version> · before: <the old nu>
+commit    <Change-Id> <bucket: files>
+versions  <plugin> <old> → <new> · …
+verify    <the sweep agent: N findings, fixed in <commit>> | none: <the reason>
+caught    <what a run found that the note missed or got wrong>
+upstream  <repo> <branch> <commit> · <the fix> · not pushed
+corrupt   <repo>: <the corrupt object> · not repaired
+stale     global-claude.md: <the pitfall> → <the proposed text>
+warn      <a fact that changes what the user does or expects>
+next      <the exact action for the user>
+```
+
+- `fold`, `binary`, one `commit` per commit, `versions` and `verify` always print.
+  `verify` names the sweep of step 2, so the user does not have to ask whether it ran.
+- One `caught`, `upstream`, `corrupt` or `stale` row per finding.
+- `corrupt`: a checkout of step 3 that failed on a corrupt object, reported and not repaired.
+- A claim that carries a label of step 3 goes into the `ASSUMED:` list after the rows.
+- `upstream` rows name the branches that step 3 made; a `stale` row carries the proposed change for the other project, and nothing edits that file from this task (step 7).
+- The report waits for nothing: `next` names the push of the `upstream` branches and their PRs, which belong to the user, or `nothing`.
+
 ## 1. Get the sources current
 
 The sources sit in the workspace root, `$env.WORKSPACE_DIR`, next to the mono.
@@ -18,7 +48,7 @@ They are Nushell: write the path as `($env.WORKSPACE_DIR)/...`, because a bare `
 - Refresh the docs: `cozy docs nushell --output-dir ($env.WORKSPACE_DIR)/nushell-docs`.
   Without the flag it works on `./nushell-docs`, so run from this repo it clones a second copy here instead of updating the shared one.
   Then check the release note is there: `ls ($env.WORKSPACE_DIR)/nushell-docs/blog | where name =~ 'nushell_v0_<minor>'`.
-  If it is missing, stop and say so — do not fetch the web instead.
+  If it is missing, stop in the shape of *Replies* — do not fetch the web instead.
 - The full Nushell repo is `($env.WORKSPACE_DIR)/upstream-big-repos/nushell/`; command signatures (`crates/nu-command/`) and std (`crates/nu-std/std/`) live there, not in the notes.
   `git -C ($env.WORKSPACE_DIR)/upstream-big-repos/nushell fetch --tags`, then read the release as tagged — `git grep <pattern> 0.<minor>.0`, `git show 0.<minor>.0:<path>` — without switching the user's checkout.
 - Check the binary: `nu --version` must print the new release.
@@ -60,7 +90,7 @@ A claim you could not run is written only with a label that says how it was chec
 Never write such a claim as plain fact.
 
 A bug found this way belongs upstream too, not only worked around in the skill.
-Report it and propose the fix where it lives: a wrong release-note or book example → a branch in `($env.WORKSPACE_DIR)/upstream-big-repos/nushell.github.io/`; a bug in Nushell itself → a branch in `($env.WORKSPACE_DIR)/upstream-big-repos/nushell/`, made from a freshly fetched upstream head.
+Report it as an `upstream` row, and propose the fix where it lives: a wrong release-note or book example → a branch in `($env.WORKSPACE_DIR)/upstream-big-repos/nushell.github.io/`; a bug in Nushell itself → a branch in `($env.WORKSPACE_DIR)/upstream-big-repos/nushell/`, made from a freshly fetched upstream head.
 Make each branch from inside that repo with `git worktree add ../worktrees/<name> -b <name> <upstream>/main`, so the user's checkout and its local changes stay untouched.
 If a checkout fails on a corrupt object in a file the fix does not need (the 0.116 run hit a broken `.gif` in nushell.github.io), use `--no-checkout` plus `git sparse-checkout set --no-cone /<path>`, and report the corruption instead of repairing it.
 Do not push or open a PR — that step is the user's.
@@ -98,7 +128,7 @@ The covered range (`0.100–0.<minor>`) is written in several places; update all
 The pitfalls cheatsheet in `cozy/docker-files/global-claude.md` of the mono loads in every session, whether a skill triggers or not.
 A worktree of this project does not check it out: read it with `git show master:cozy/docker-files/global-claude.md`.
 Re-run each pitfall that touches a changed area against the new binary.
-That file belongs to another project of the mono: report what is stale and propose the change there, do not edit it from this task.
+That file belongs to another project of the mono: report each stale pitfall as a `stale` row and propose the change there, do not edit it from this task.
 
 ## 8. Commit
 
