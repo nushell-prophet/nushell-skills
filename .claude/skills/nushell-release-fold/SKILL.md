@@ -11,9 +11,9 @@ Read its message: it records what verification caught that reading alone missed.
 
 ## Replies
 
-The stops and the report, which prints after the landing of step 8, follow the section *Replies* of the skill `40-skill-authoring`.
-Before the first reply, load the skill `40-skill-authoring` with the Skill tool: this skill names only its own rows.
-A stop has the shape of `40-skill-authoring`.
+The stops and the report, which prints after the landing of step 8, follow the section *Replies* of the skill `40-cozy-output-formatting`.
+Before the first reply, load the skill `40-cozy-output-formatting` with the Skill tool: this skill names only its own rows.
+A stop has the shape of `40-cozy-output-formatting`.
 The steps that stop: step 1, for a missing release note or an old binary.
 
 The report has these rows, in this order:
