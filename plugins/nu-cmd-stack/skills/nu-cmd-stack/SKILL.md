@@ -10,7 +10,9 @@ A command copied from the chat breaks on wrapped lines and indents,
 and `!` in Claude Code runs bash, not Nushell.
 So write the commands to a stack file:
 the user loads it with `cmd-stack load <Tab>` when ready,
-and runs the commands one by one with `ctrl+alt+k` and Enter.
+or the newest one with `cmd-stack load --last-stack`.
+The load puts the first command into the command line,
+and the user runs it with Enter and gets each next one with `ctrl+alt+k`.
 
 Use it where the user has [nu-cmd-stack](https://github.com/nushell-prophet/nu-cmd-stack) with `cmd-stack load`;
 cozy loads it in every interactive nu out of the box, from `~/repos/nu-cmd-stack/cmd-stack`.
