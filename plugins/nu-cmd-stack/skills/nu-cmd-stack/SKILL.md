@@ -97,6 +97,8 @@ When the user says the commands ran:
 nu --commands 'use ~/repos/nu-cmd-stack/cmd-stack; cmd-stack runs 20261104-1530-check-the-branch | to nuon --pretty'
 ```
 
+`~/repos/nu-cmd-stack/cmd-stack` is the path in cozy; elsewhere, use the `cmd-stack/` directory of the user's clone of nu-cmd-stack.
+
 - There is one row for each command that a shell showed; `index` counts the commands, not the description.
 - `ran` is the history row that the shell ran after it showed the command.
   When `ran` differs from `command`, the user edited the command or ran a different one.

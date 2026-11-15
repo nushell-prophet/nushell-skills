@@ -107,12 +107,13 @@ Three agents read the skills of `plugins/`.
 One works for an external user who installs the plugin,
 one for a cozy user,
 and one for the maintainer in the mono.
+The mono is the monorepo of the maintainer, which is not published: this repo is exported from it, and `mono.yml` there lists what the export leaves out.
 Before a line goes into a skill, decide which of them needs it.
 
 - Any Nushell user: write the line in the skill, with no machine paths and no names of an environment.
   Opinions about Nushell style are the product, so they go here too.
 - A cozy user: write the portable form first, then one aside for cozy ("in cozy, ...; elsewhere, ...").
-  An aside longer than two lines goes to `cozy/docker-files/global-claude.md` of the mono.
+  An aside longer than two lines goes to `docker-files/global-claude.md` of the cozy repo.
 - A module of the author (claude-nu, nu-cmd-stack, nu-history-tools, numd, dotnu, nu-goodies, nu-kv): link its GitHub repo,
   and say whether cozy loads it out of the box.
   The *Modules* section of `README.md` lists these modules; add a new module there too.
