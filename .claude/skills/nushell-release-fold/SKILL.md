@@ -5,6 +5,11 @@ description: Fold a new Nushell release into the skills of this repo — read th
 
 # Fold a Nushell release into the skills
 
+This skill is written for the monorepo of its author:
+`mono.yml` at the repo root, one worktree per project in `wtr/`, and `/mono-land`.
+If `mono.yml` and `wtr/` are not found, tell the user so,
+and run only the steps that do not need the monorepo.
+
 A skill that teaches a stale Nushell is worse than no skill: the agent states the old behavior with full confidence.
 Before starting, find the previous fold-in in git history: `git log --grep='fold Nushell' master` for the landed commit, `git tag --list 'archive/nushell-skills/*'` for its per-step history.
 Read its message: it records what verification caught that reading alone missed.
