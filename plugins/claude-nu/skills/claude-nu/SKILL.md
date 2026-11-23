@@ -34,6 +34,7 @@ Every command reads the sessions piped into it; with no input, the current proje
 ## Commands, by what you want
 
 - **What the user said**: `claude-nu messages 'regex'`.
+  The regex ignores case, as in `tool-calls`, `timeline` and `records`; `--case-sensitive` matches the case as written.
   Rows `{text, kind, timestamp, uuid, session, project, project_name}`.
   The text is in `text`, the name `timeline` uses too: not `message` (the raw record's envelope), not `content`.
   `where kind == typed` keeps the user's own words; the other kinds are `bash-input` and `bash-output` (a `!` command and its output), `file` (a file attached with `@`, or changed on disk during the session), `system`, `response`.
