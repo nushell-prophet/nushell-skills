@@ -22,10 +22,10 @@ claude-nu projects | claude-nu messages 'dropped --rename' --context 1 --include
 | select hit role text
 ```
 
-## The user's prompts in a gi canvas
+## The user's prompts in a canvas
 
-A gi canvas session keeps the prompts in two places: the commits of the canvas, and the transcript.
-Where the gi plugin of claude-nu is used (its Canvas style makes these commits), a commit by `<the user's name> (verbatim via Claude)`, with `+claude@` in the address, is a chat prompt that an agent carried into the canvas verbatim (from 2026-11-05).
+A canvas session keeps the prompts in two places: the commits of the canvas, and the transcript.
+Where the md-canvas plugin of claude-nu is used (its Canvas style makes these commits), a commit by `<the user's name> (verbatim via Claude)`, with `+claude@` in the address, is a chat prompt that an agent carried into the canvas verbatim (from 2026-11-05).
 
 ```nu
 # The user's commits to one canvas, once each, in order (6 s in a large repo). --all, because a

@@ -57,14 +57,14 @@ Every command reads the sessions piped into it; with no input, the current proje
   `user_messages` is the list of the messages, not a count; the count is the column `user_msg_count`.
 - **Numbers per session**: `claude-nu sessions --columns a,b` (tab-completes; `--all-columns` for every one).
   `--columns` replaces the default set: only `path`, `session` and `parent_session_id` stay, so name `summary` or `last_timestamp` too if you need them.
-  `tool_counts`, `token_usage`, `turn_count`, `first_timestamp`, `edited_files`, `git_branch`, `plan_mode_used`, `canvases` (the canvases `gi open` bound the session to) ...
+  `tool_counts`, `token_usage`, `turn_count`, `first_timestamp`, `edited_files`, `git_branch`, `plan_mode_used`, `canvases` (the canvases `md-canvas open` bound the session to) ...
   `size` and `modified` come from the file listing and open no file; `projects` rows carry `size` too.
 - **A session as markdown**: `... | claude-nu export-session` (`--tools` keeps the calls).
 - **Recent work below a directory**: `claude-nu recents` — the sessions of the last 4 days that started in the current directory or below it, one list across every project there, oldest first.
   Rows `{summary, user_msg_count, canvas, last_timestamp, session, dir}`: `session` is the first 8 characters of the id, which every session input reads as a prefix, and `dir` is relative to the current directory.
   A session that the model never answered shows only with `--include-empty`.
   The worktrees of a monorepo often sit beside it, not below it: run it from the directory that holds both.
-  `claude-nu recents <session>` pastes into the command line the command that continues the session (`gi open <canvas> --editor`, else `claude --resume`); it needs the REPL.
+  `claude-nu recents <session>` pastes into the command line the command that continues the session (`md-canvas open <canvas> --editor`, else `claude --resume`); it needs the REPL.
 
 `--since`/`--until` take a duration (`1wk`, meaning ago), a date or a datetime, on `sessions`, `messages`, `tool-calls`, `slash-commands`, `timeline`, `records`, `workflows` and `recents`.
 A message, call or record is compared by its own timestamp, a workflow run by its `started`, a session by its file mtime.
