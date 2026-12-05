@@ -13,6 +13,7 @@ Then install the plugins you want:
 ```
 /plugin install nushell-completions@nushell-skills
 /plugin install nushell-style@nushell-skills
+/plugin install nushell-literate-programming@nushell-skills
 /plugin install nushell-history@nushell-skills
 /plugin install claude-nu@nushell-skills
 /plugin install nu-cmd-stack@nushell-skills
@@ -24,6 +25,7 @@ Then install the plugins you want:
   Point it at `--help` output and it produces a ready-to-use completion file, or starts from what `generate completions` (Nushell 0.117) writes.
 - **nushell-style** — opinionated Nushell style guide: pipeline patterns, command choices, formatting conventions, testing patterns.
   Activates automatically when editing `.nu` files.
+- **nushell-literate-programming** — a common space for the user and the agent in the Nushell terminal: numd, dotnu, REPL capture; it bundles the Common Space output style.
 - **nushell-history** — inspects and rewrites the Nushell sqlite command history: `history --long | where ...` recipes and `nu-history-tools` mutation flows (retag cwd, remove entries).
 - **claude-nu** — reads Claude Code session transcripts with the `claude-nu` module instead of jq or python: what the user said, what agents ran and what came back, raw records, per-session numbers.
 - **nu-cmd-stack** — hands commands to you as a [nu-cmd-stack](https://github.com/nushell-prophet/nu-cmd-stack) file instead of a code block to copy.

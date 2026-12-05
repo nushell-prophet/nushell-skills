@@ -14,7 +14,7 @@ Do not parse the transcripts by hand; when claude-nu cannot answer, `claude-nu r
 
 Clone [claude-nu](https://github.com/nushell-prophet/claude-nu), then `use /path/to/claude-nu/claude-nu`.
 A one-shot `nu --commands` from the Bash tool loads no config, so put that `use` at the top of a script file and run `nu file.nu` — nu inside bash quotes is painful.
-In cozy, it is autoloaded for interactive nu, including the nushell MCP `evaluate` tool; from Bash, `nu --config ~/.config/nushell/autoload/modules-core.nu --commands '...'` loads it, and the clone is `~/repos/claude-nu/claude-nu` (a bare `use claude-nu` is not found: `~/repos` is not in `NU_LIB_DIRS`).
+In cozy, the autoloads load it in an interactive nu and in the nushell MCP `evaluate` tool; from Bash, `nu --config ~/.config/nushell/autoload/modules-core.nu --commands '...'` loads it, and the clone is `~/repos/claude-nu/claude-nu` (a bare `use claude-nu` is not found: `~/repos` is not in `NU_LIB_DIRS`).
 End every pipeline you are going to read with `| to nuon`.
 
 ## The one rule: scope is to the left of the pipe
@@ -24,7 +24,9 @@ Every command reads the sessions piped into it; with no input, the current proje
 - The current project: nothing piped.
 - One session: `claude-nu sessions --session <selector> | ...`. The selector is a UUID, a unique id prefix (`'9787e004'`, quoted — bare, it parses as a file size), a subagent id (`agent-a1b2...`), a `/rename` name, or a path.
   `--session` already looks in every project, so a `claude-nu projects |` before it or an `--all-projects` beside it is an error.
-  Inside `each {|r| ... }` over records or lists, the item is piped in too, and `--session` is an error there as well: write `[$r.id] | claude-nu messages`.
+  Inside `each {|r| ... }` over records, the item is piped in too, and `--session` is an error there as well: write `[$r.id] | claude-nu messages`.
+  Over a list of ids, `each {|id| claude-nu sessions --session $id }` works:
+  a piped string equal to `--session` is one scope.
 - The whole machine: `claude-nu projects | ...` — each project row stands for its top-level sessions.
   Not `claude-nu sessions --all-projects | ...`: the same set, but it parses every file for session columns first (40 s against 2.4 s).
 - Subagent transcripts too: `claude-nu sessions --subagents | ...`.
@@ -57,7 +59,7 @@ Every command reads the sessions piped into it; with no input, the current proje
   `user_messages` is the list of the messages, not a count; the count is the column `user_msg_count`.
 - **Numbers per session**: `claude-nu sessions --columns a,b` (tab-completes; `--all-columns` for every one).
   `--columns` replaces the default set: only `path`, `session` and `parent_session_id` stay, so name `summary` or `last_timestamp` too if you need them.
-  `tool_counts`, `token_usage`, `turn_count`, `first_timestamp`, `edited_files`, `git_branch`, `plan_mode_used`, `canvases` (the canvases `md-canvas open` bound the session to) ...
+  `tool_counts`, `token_usage`, `turn_count`, `first_timestamp`, `edited_files`, `git_branch` (the first branch alone; `records` holds the `gitBranch` of each line), `plan_mode_used`, `canvases` (the canvases `md-canvas open` bound the session to) ...
   `size` and `modified` come from the file listing and open no file; `projects` rows carry `size` too.
 - **A session as markdown**: `... | claude-nu export-session` (`--tools` keeps the calls).
 - **Recent work below a directory**: `claude-nu recents` — the sessions of the last 4 days that started in the current directory or below it, one list across every project there, oldest first.
@@ -65,8 +67,21 @@ Every command reads the sessions piped into it; with no input, the current proje
   A session that the model never answered shows only with `--include-empty`.
   The worktrees of a monorepo often sit beside it, not below it: run it from the directory that holds both.
   `claude-nu recents <session>` pastes into the command line the command that continues the session (`md-canvas open <canvas> --editor`, else `claude --resume`); it needs the REPL.
+- **Where a hash was named**: `claude-nu hash-sessions <hash>`
+  — a git sha or a Change-Id (or a prefix of either), or an IPFS CID;
+  one row per session where it appeared.
+  Rows `{session, user, shell, assistant, tool_use, tool_result, first, last, ...}`:
+  each count says where the hash stood,
+  so `where user > 0` keeps the sessions where the user typed it.
+  It reads the sessions piped in, as `timeline` does;
+  a hash that a subagent printed needs `claude-nu sessions --subagents |` in front.
+- **What runs now**: `claude-nu live-sessions`
+  — one row per Claude Code process on this machine, `{session, name, status, cwd, pid, kind, started, updated, ...}`, from every project;
+  `where cwd == (pwd)` narrows it.
+  `cwd` is where the session started.
+  A row pipes on into `messages`, except for a session that has no transcript yet.
 
-`--since`/`--until` take a duration (`1wk`, meaning ago), a date or a datetime, on `sessions`, `messages`, `tool-calls`, `slash-commands`, `timeline`, `records`, `workflows` and `recents`.
+`--since`/`--until` take a duration (`1wk`, meaning ago), a date or a datetime, on `sessions`, `messages`, `tool-calls`, `slash-commands`, `timeline`, `records`, `workflows`, `recents` and `hash-sessions`.
 A message, call or record is compared by its own timestamp, a workflow run by its `started`, a session by its file mtime.
 For a session, `--active-since`/`--active-until` compare its record span instead: it keeps a session that was open inside the window.
 

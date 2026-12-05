@@ -17,7 +17,7 @@ ls nu-goodies | first 2 | reject modified
 ```
 
 Clipboard now holds a runnable, self-documenting snippet — paste it into a chat, an issue, or a numd document.
-Flags: `--bare` (raw nushell, no `nu -c` wrap — the right form for pasting into a numd block), `--no-comment`, `--no-copy`, `--abbreviated N`.
+Flags: `--bare` (raw nushell, no `nu -c` wrap — the right form for pasting into a numd block), `--md` (wrap the result in a ```` ```nu ```` block, ready for a markdown document), `--cwd`, `--no-comment`, `--no-copy`, `--abbreviated N`.
 
 ### `copy-out` — lift command + output from Zellij scrollback
 
@@ -29,7 +29,7 @@ copy-out 3     # the 3rd-to-last command only
 copy-out 3 1   # 3rd-to-last and last, separately
 ```
 
-`--cwd` prepends a comment line with the working directory; `--echo` returns instead of copying.
+`--cwd` prepends a comment line with the working directory; `--md` wraps each command with its output in a ```` ```nu ```` block; `--echo` returns instead of copying.
 This is REPL archaeology: the terminal itself becomes the source of a literate snippet.
 `delete-prompts` is the cleanup twin — removes the last N prompts from scrollback before a screenshot.
 

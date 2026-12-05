@@ -422,11 +422,18 @@ export extern "fd" [
 ```
 
 A generated extern declares `--help` whenever its source lists it, and that breaks the tool's own help: `rg --help` prints Nushell's usage of the extern (see *Never Declare `--help`*).
-Remove those lines before you save.
+`--tool-help` (v0.117.1) leaves `--help` undeclared, so it reaches the tool, and keeps a short name paired with it, such as `-h`, as a switch of its own.
 `save --force` creates the autoload directory when it is missing; a plain `save` fails there with `directory_not_found`.
 
 ```nu
 let dir = $nu.user-autoload-dirs | first
+generate completions rg --tool-help
+| save --force ($dir | path join rg-completions.nu)
+```
+
+0.117.0 has no `--tool-help` (source-checked at the tag): remove the `--help` lines before you save.
+
+```nu
 generate completions rg
 | lines
 | where $it !~ '^\s*--help(\(-\w\))?(\s|$)'
@@ -458,7 +465,7 @@ export extern --strict main [ pattern?: string -h --hidden ]
 
 Leave it undeclared even though the tool's own `--help` output lists it.
 That listing is exactly the trap: the natural move is to declare every flag you see, and three separate agents writing three separate completion files each reproduced this bug independently, breaking `hx`, `fd`, `chafa`, `zellij`, `lazygit`, `rg`, `vd` and `delta`.
-`generate completions` falls into the same trap: a module it writes declares `--help` whenever the source lists it.
+`generate completions` falls into the same trap: without `--tool-help`, a module it writes declares `--help` whenever the source lists it.
 
 ## Module Naming Rule
 

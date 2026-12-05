@@ -141,6 +141,9 @@ When editing:
 
 `nushell-style` tracks Nushell in its **minor** segment (DefinitelyTyped-style): `1.<nushell-minor>.<patch>`, e.g. `1.114.0` covers Nushell 0.114, and `1.114.1`, `1.114.2`… are our own edits between Nushell releases.
 Bump the minor when a new Nushell release is folded in.
+The skill `nushell-release-fold` in `.claude/skills/` does the fold:
+it reads the release notes, runs each claim on the new binary, and bumps the versions.
+The plugin system does not install it.
 The other plugins version independently.
 
 ## Commit Conventions

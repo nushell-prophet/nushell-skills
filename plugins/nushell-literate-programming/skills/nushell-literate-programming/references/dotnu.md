@@ -32,14 +32,14 @@ After `dotnu embeds-update file.nu`:
 # => ╰───┴──────┴──────╯
 ```
 
-`embeds-update` strips all existing `# => ` lines first, then re-captures — so stale or hand-edited annotations are always overwritten and the operation is idempotent.
+`embeds-update` strips all existing `# =>` lines first, then re-captures — so stale or hand-edited annotations are always overwritten and the operation is idempotent.
 Annotations are placed by source-line identity, not execution order.
 
 ### The embed command family
 
 - `dotnu embeds-update <file.nu>` — run the script, refresh every `# =>` block.
   `--echo` prints instead of saving; a piped-in string returns a string.
-- `dotnu embeds-remove` — strip all `# => ` lines (markers stay).
+- `dotnu embeds-remove` — strip all `# =>` lines (markers stay).
 - `dotnu embed-add` — from the REPL: append the pipeline you just ran, with its output, to a capture file.
 
 `embed-add` reconstructs the command from sqlite history (errors on txt history).
@@ -53,6 +53,13 @@ The capture file accumulates a session's worth of proven pipelines, ready for `e
   A marker inside a `def` or a loop that fires more than once produces more captures than capture points, and dotnu fail-fasts on the mismatch.
 - Captures run under `nu -n` in the script's own directory — your interactive `$env` and config are invisible.
   Output reflects a bare Nushell, which is what makes it reproducible.
+  A script piped in with no file path runs in the working directory of the caller.
+- The script runs as text (`nu --no-config-file --commands`), not as a file, so it is not the same run as `nu script.nu`:
+  - `nu parent/script.nu` keeps the working directory of the caller, so a relative path can pass under `embeds-update` and fail under plain `nu`.
+    A first line `cd ($env.FILE_PWD? | default $env.PWD)` makes the two runs agree, when `embeds-update` runs from the REPL or `nu --commands`.
+  - `path self` fails with `Couldn't find current file`.
+  - `$env.FILE_PWD` and `$env.CURRENT_FILE` are not set; called from a script that `nu` runs from a file, they keep the values of that outer script.
+  - In a script with `def main`, only `main` runs: the top-level capture points print nothing, and the update fails with `got 0 captured result(s)`.
 
 ### One-shot side effects — keep writes out of the executable path
 
