@@ -153,7 +153,7 @@ To get the history of one command, start the `git log -L` range at the line numb
 
 ```nushell
 git grep --line-number 'def .*derive' HEAD -- mod.nu                     # HEAD:mod.nu:17:export def derive [
-git log -L '17,/^}/:mod.nu' --no-relative --no-patch --format='%h %s'     # the commits that changed `derive`
+git log -L '17,/^}/:mod.nu' --no-patch --format='%h %s'     # the commits that changed `derive`
 ```
 
 Git searches the end regex from the start line,
@@ -168,11 +168,6 @@ The `:name` form (`-L ':export def derive :mod.nu'`) is not exact:
 git ends it at the next line that starts with a letter, `_` or `$`,
 so it also takes the doc comment and the attributes of the next command.
 A multi-line string with `}` in column 0 ends the range early.
-
-The git config of the user can set `diff.relative = true`,
-and `git log -L` in a subdirectory then drops the commits from before the file moved there.
-Add `--no-relative` when you run it from a subdirectory:
-the flag is harmless where the setting is off.
 
 ---
 
