@@ -54,12 +54,15 @@ The capture file accumulates a session's worth of proven pipelines, ready for `e
 - Captures run under `nu -n` in the script's own directory — your interactive `$env` and config are invisible.
   Output reflects a bare Nushell, which is what makes it reproducible.
   A script piped in with no file path runs in the working directory of the caller.
-- The script runs as text (`nu --no-config-file --commands`), not as a file, so it is not the same run as `nu script.nu`:
+- The changed script runs as a file: a copy `.<stem>-dotnu-temp-<8 random chars>.nu` next to the script, deleted after the run, also when the script fails.
+  So `$env.FILE_PWD`, `path self` and `use` of a module next to the script work as under `nu script.nu`,
+  and a script with `def main` runs its top level and then `main`.
+  The differences from `nu script.nu`:
+  - `path self` and `$env.CURRENT_FILE` name the copy, not the script.
+  - `glob` in the folder of the script finds the copy; on Linux and macOS `ls` and `fd` skip it, because its name starts with a dot.
   - `nu parent/script.nu` keeps the working directory of the caller, so a relative path can pass under `embeds-update` and fail under plain `nu`.
-    A first line `cd ($env.FILE_PWD? | default $env.PWD)` makes the two runs agree, when `embeds-update` runs from the REPL or `nu --commands`.
-  - `path self` fails with `Couldn't find current file`.
-  - `$env.FILE_PWD` and `$env.CURRENT_FILE` are not set; called from a script that `nu` runs from a file, they keep the values of that outer script.
-  - In a script with `def main`, only `main` runs: the top-level capture points print nothing, and the update fails with `got 0 captured result(s)`.
+    A first line `cd $env.FILE_PWD` makes the two runs agree.
+  - If `nu` stops before the end (Ctrl-C), the copy stays next to the script.
 
 ### One-shot side effects — keep writes out of the executable path
 
