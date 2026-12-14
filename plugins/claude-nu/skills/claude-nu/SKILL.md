@@ -23,7 +23,7 @@ Every command reads the sessions piped into it; with no input, the current proje
 
 - The current project: nothing piped.
 - One session: `claude-nu sessions --session <selector> | ...`. The selector is a UUID, a unique id prefix (`'9787e004'`, quoted — bare, it parses as a file size), a subagent id (`agent-a1b2...`), a `/rename` name, or a path.
-  `--session` already looks in every project, so a `claude-nu projects |` before it or an `--all-projects` beside it is an error.
+  `--session` already looks in every project, so an `--all-projects` beside it changes nothing, and a `claude-nu projects |` before it is an error.
   Inside `each {|r| ... }` over records, the item is piped in too, and `--session` is an error there as well: write `[$r.id] | claude-nu messages`.
   Over a list of ids, `each {|id| claude-nu sessions --session $id }` works:
   a piped string equal to `--session` is one scope.
