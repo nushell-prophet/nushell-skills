@@ -54,6 +54,7 @@ Every command reads the sessions piped into it; with no input, the current proje
   A subagent row of `sessions --subagents` names itself with the columns `agent_id`, `agent_type`, `workflow`, `agent_label`, `phase`.
 - **What the user typed as commands**: `claude-nu slash-commands` (`--all` keeps /clear, /model ...).
 - **Anything else in a transcript**: `claude-nu records` — one row per line, `{type, uuid, timestamp, record, ...}`, the whole line under `record`; its regex matches the line as JSON (`records '"permissionMode":"plan"'`).
+  Many record types carry no time, so their `timestamp` is null, and `where timestamp > … and timestamp < …` fails with `and` on `nothing`: take a time window with `records --since … --until …`.
 - **The sessions themselves**: `claude-nu sessions` rows are `{summary, last_timestamp, user_messages, path, session, parent_session_id}`.
   `session` is the key every other command uses (`agent-<id>` on a subagent row); `session_id` names the parent there.
   `user_messages` is the list of the messages, not a count; the count is the column `user_msg_count`.
