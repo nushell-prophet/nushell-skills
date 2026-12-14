@@ -94,6 +94,27 @@ Check that it parses, in cozy with
 an empty list means no errors.
 Then give the user the command to load it, in the handoff of *Replies*: `cmd-stack load 20261104-1530-check-the-branch`.
 
+## Let the stack tell your session that it ran
+
+When you wait for the stack before you go on,
+end the stack with a command that sends a message into your own session,
+so that the user does not have to come back and say "done".
+`claude-nu send` of [claude-nu](https://github.com/nushell-prophet/claude-nu) does it, and cozy loads claude-nu out of the box:
+
+```nu
+# tell the session that wrote this stack that it ran
+claude-nu send 81b5ff8d 'cmd-stack: 20261104-1530-check-the-branch ran'
+```
+
+- The session is the first 8 characters of `$env.CLAUDE_CODE_SESSION_ID`; write them into the file, as any other value.
+- The message says only that the user ran the last command.
+  The exit status of each command is in `cmd-stack runs`, so read it as *Read the outcome* says.
+- The message comes in as one from another session: Claude Code delivers it through the inbox socket of cross-session messaging.
+  A session that bypasses permission prompts holds it until the user approves it there, and drops it after five minutes by default;
+  a session in auto mode or with prompts takes it at once.
+  In a bypass session, add a `warn` row about the approval.
+- With this last command, the `next` row of the handoff ends after `cmd-stack load <file name>`.
+
 ## Read the outcome
 
 When the user says the commands ran:

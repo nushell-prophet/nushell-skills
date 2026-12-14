@@ -81,6 +81,11 @@ Every command reads the sessions piped into it; with no input, the current proje
   `where cwd == (pwd)` narrows it.
   `cwd` is where the session started.
   A row pipes on into `messages`, except for a session that has no transcript yet.
+- **Message a running session**: `claude-nu send <session> <text>`
+  — the session is an exact id or name, else a unique id prefix;
+  one JSON line goes into the inbox socket of cross-session messaging, the `socket` column of `live-sessions`.
+  A zero exit means the line reached the socket, not that the session took it:
+  a session that bypasses permission prompts holds a message from a shell until the user approves it.
 
 `--since`/`--until` take a duration (`1wk`, meaning ago), a date or a datetime, on `sessions`, `messages`, `tool-calls`, `slash-commands`, `timeline`, `records`, `workflows`, `recents` and `hash-sessions`.
 A message, call or record is compared by its own timestamp, a workflow run by its `started`, a session by its file mtime.
