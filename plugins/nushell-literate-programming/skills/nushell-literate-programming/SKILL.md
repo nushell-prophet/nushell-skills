@@ -109,5 +109,5 @@ Documents therefore `use` what they need explicitly and reproduce anywhere.
 - Hand-write `# => ` lines — they are volatile; every refresh overwrites them
 - Rely on interactive config inside blocks — executors run `nu -n`; `use` modules explicitly in the doc
 - Use `--ignore-git-check` as a habit — untracked files already pass the gate; the flag skips review of tracked changes
-- Expect isolation between blocks in one numd file — they share a process; `new-instance` isolates a block only combined with `try`
+- Expect isolation between blocks in one numd file — they share a process; `new-instance` runs each command group of a block in its own `nu`
 - Paste command output into docs manually — that's the drift the whole toolchain exists to prevent

@@ -38,8 +38,8 @@ An unknown option is a **hard error** — deliberate fail-fast, so a typo in a s
 - `no-run` — don't execute; the block is illustration only
 - `no-output` — execute, but capture no output (setup blocks)
 - `try` — wrap in `try {} catch {|error| $error}`, for demonstrating errors
-- `new-instance` — run in a fresh `nu -c` subprocess for nicely formatted error messages.
-  Only honored together with `try` (`try, new-instance`); alone it has no effect
+- `new-instance` — run each command group in a fresh `nu --commands` subprocess: its variables and definitions are not shared, `$env` is inherited.
+  Alone, an error fails the render; with `try` (`try, new-instance`), the formatted error message becomes the output
 - `separate-block` — put output in a following ` ```output-numd ` block instead of inline (lines still carry the `# =>` prefix)
 - `run-once` — execute once, then the fence is rewritten to `no-run` with output frozen, for side effects that must not repeat
 
@@ -139,7 +139,7 @@ Made to be placed inside a generate-region.
 
 - **Shared state**: blocks run in one process.
   A `def` in block 1 exists in block 10.
-  Good for tutorials, surprising if you expect isolation — and note there is no pure isolation option: `new-instance` only takes effect together with `try`.
+  Good for tutorials, surprising if you expect isolation — `new-instance` gives it, per command group.
 - **Working directory** is where `numd render` was invoked; relative paths in blocks resolve against it.
 - **Errors abort the save.**
   If any block errors, the file is left untouched (the error is reported).
