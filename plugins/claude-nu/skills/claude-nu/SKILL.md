@@ -1,6 +1,6 @@
 ---
 name: claude-nu
-description: This skill should be used whenever you need something out of Claude Code session transcripts (`~/.claude/projects/**/*.jsonl`) — what the user said and when, the session where something was decided, what an agent ran and what it returned, which tool calls failed, the raw shape of a record type, token or tool counts per session. Reach for it before writing jq, python or grep over those files: the user's `claude-nu` Nushell module already does the parsing, the filtering and the scoping. Load it before the first `claude-nu` command of a session: it names the columns each command returns, and a guessed name fails.
+description: This skill should be used whenever you need something out of Claude Code session transcripts (`~/.claude/projects/**/*.jsonl`) — what the user said and when, the session where something was decided, what an agent ran and what it returned, which tool calls failed, the raw shape of a record type, token or tool counts per session, the duration and the tokens of each turn. Reach for it before writing jq, python or grep over those files: the user's `claude-nu` Nushell module already does the parsing, the filtering and the scoping. Load it before the first `claude-nu` command of a session: it names the columns each command returns, and a guessed name fails.
 ---
 
 # claude-nu — Claude Code sessions as tables
@@ -52,6 +52,12 @@ Every command reads the sessions piped into it; with no input, the current proje
 - **Both, in file order**: `claude-nu timeline` — one row per text, thinking, tool_use or tool_result block, `{role, kind, text, tool, id, is_error, ...}`; for "what came right before this call".
 - **Workflow tool runs**: `claude-nu workflows` — one row per run, `{id, status, duration, error, name, phases, agents, ...}`.
   A subagent row of `sessions --subagents` names itself with the columns `agent_id`, `agent_type`, `workflow`, `agent_label`, `phase`.
+- **Duration and tokens per turn**: `claude-nu turns` — one row per turn, `{turn, prompt, ended, seconds, requests, input, output, cache_read, cache_write, context, uuid, ...}`.
+  A turn ends at the `turn_duration` record that Claude Code writes when the agent stops; `seconds` is its `durationMs`, rounded.
+  A turn with no such record — the running one, or one stopped with Esc — has a null `seconds`, and `sort-by seconds --reverse` puts it first: `where seconds != null` before the sort.
+  `prompt` is empty for a turn that a background task started; such a turn can count `seconds` from the start of an earlier turn, and `--stale-timer` adds the column `stale_timer` that marks it.
+  The tokens of a subagent are in its own transcript, not in the turn of its parent.
+  It takes no `--since`/`--until`: scope it with `sessions --since`.
 - **What the user typed as commands**: `claude-nu slash-commands` (`--all` keeps /clear, /model ...).
 - **Anything else in a transcript**: `claude-nu records` — one row per line, `{type, uuid, timestamp, record, ...}`, the whole line under `record`; its regex matches the line as JSON (`records '"permissionMode":"plan"'`).
   Many record types carry no time, so their `timestamp` is null, and `where timestamp > … and timestamp < …` fails with `and` on `nothing`: take a time window with `records --since … --until …`.

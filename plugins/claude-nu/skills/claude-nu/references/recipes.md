@@ -104,6 +104,13 @@ claude-nu sessions --session 'd302c6e9' --columns tool_counts | get 0.tool_count
 # The subagents of a session in the current project, and which agent each one was
 claude-nu sessions --subagents --columns agent_type,agent_label,summary | where parent_session_id =~ '^9787e004'
 
+# The longest turns of one project, without the turns whose timer counts from an earlier turn (8 s)
+claude-nu projects | where name =~ 'claude-nu$' | claude-nu turns --stale-timer
+| where seconds != null and not stale_timer | sort-by seconds --reverse | first 5 | select prompt seconds output session
+
+# The time and the tokens of the last session, summed over its finished turns
+claude-nu sessions --last | claude-nu turns | where seconds != null | select seconds output cache_read | math sum
+
 # Workflow runs across every project, the longest first (1 s); `agents` lists each run's agents
 claude-nu projects | claude-nu workflows | sort-by duration --reverse | select id name status duration agent_count project_name
 
