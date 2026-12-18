@@ -1244,7 +1244,9 @@ $env.config.filesize.precision = 1     # decimal places, or null
 `$env.config.keybindings = [...]` and `$env.config.menus = [...]` now replace the whole list, the defaults included.
 The defaults hold the menus and keys for Tab completion, the history menu (Ctrl+R) and F1 help, so a config that assigns either list loses them.
 Before, Nushell merged the new list into the defaults.
-Add with `++=`; `config default` (new in 0.117, so a config that calls it does not parse on 0.116) returns the default config, so `(config default).keybindings` starts the list again from the defaults.
+Add with `++=`, after a line that resets the list: `$env.config.keybindings = (config default).keybindings`.
+A bare `++=` appends its entries again each time the config is sourced, and the reset line keeps the list stable.
+`config default` returns the default config; it is new in 0.117, so a config that calls it does not parse on 0.116.
 Per the release notes, the same holds for `keybindings` or `menus` set inside `$env.config = {...}` (release notes only).
 
 ```nushell
@@ -1253,6 +1255,8 @@ $env.config.keybindings | length                          # => 1   (0.116: 9, th
 $env.config.keybindings = (config default).keybindings    # back to the 8 defaults
 $env.config.keybindings ++= [{name: my_binding, modifier: control, keycode: char_t, mode: emacs, event: {send: clearscreen}}]
 ```
+
+Sourced twice, a file of only the `++=` line leaves 10 entries; the same file with the reset line before it leaves 9.
 
 An entry that Nushell cannot read is now rejected when it is assigned (`Encountered 1 error(s) when updating config`), and the old list stays.
 In `config.nu` the lines after the rejected assignment do not run, and `nu --config <file> --commands '...'` exits with code 1 without running the command.
