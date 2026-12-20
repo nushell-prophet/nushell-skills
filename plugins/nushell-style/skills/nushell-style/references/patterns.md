@@ -111,6 +111,25 @@ export def extract-agents []: table -> table {
 }
 ```
 
+The input reaches the first statement only while the body names no `$in`.
+Since 0.118, in a body that uses `$in`, the input goes to the first statement that names it, and the statements before it get nothing:
+
+```nushell
+# Wrong: `length` gets no input, because a later statement names $in
+def take-all []: list<int> -> int {
+    let n = length
+    $in | first $n | length
+}
+[1 2 3] | take-all   # => 0
+
+# Right: name $in in each statement that reads the input
+def take-all []: list<int> -> int {
+    let n = $in | length
+    $in | first $n | length
+}
+[1 2 3] | take-all   # => 3
+```
+
 Note: `$in` IS needed when you must capture the value in a variable:
 
 ```nushell
@@ -121,11 +140,16 @@ export def extract-timestamps []: table -> record {
     let ts = $input | get timestamp?
 
     {
+        count: ($input | length)
         first: ($ts | first)
         last: ($ts | last)
     }
 }
 ```
+
+Capture only when the value is used more than once.
+Since 0.118, a `$in` that the body pipes once streams, so `$in | where …` also works on an endless input.
+`let x = $in`, a second `$in`, `match $in` and `$in.0` collect the whole input first.
 
 ## Conditional Pass-Through with Empty `{ }`
 
@@ -245,6 +269,9 @@ Use short-named parameters (`|b|`, `|r|`, `|x|`) when the closure has multiple o
 
 # Variable used >2 times - use named parameter
 | each {|r| {start: $r.start end: $r.end len: ($r.end - $r.start)} }
+
+# Fields used repeatedly - destructure them in the parameter (0.118)
+| each {|{$start, $end}| {start: $start end: $end len: ($end - $start)} }
 
 # Simple single operation - $in is fine
 | each { $in + 1 }
@@ -594,7 +621,9 @@ A command that returns a value or null declares `oneof<T, nothing>`, not `any`: 
 `any` was the only choice before `oneof` existed; keep it for a value that really can be of any type, or a pass-through of the input.
 When `error make` is the last statement of the body (also after an early `return`), the parser rejects an output type that does not allow `error` (`string`, `nothing`, `oneof<string, nothing>`) with `output_type_mismatch`; declare `oneof<string, nothing, error>` there instead of falling back to `any`.
 An `error make` inside an `if`, `match` or `try` branch does not trigger it.
-On 0.117, as on 0.116, `oneof` is checked at parse time only: a command declared `-> oneof<string, nothing>` that returns an int raises no runtime error.
+Since 0.118, the parser also checks a bare `if` or `match` at the end of the body: when no branch fits the declared output, as `if $x { 5 } else { 6 }` under `-> string`, the command fails to parse.
+One branch that fits is enough: `if $x { 5 } else { 'a' }` under `-> string` still parses, and returns an int at runtime.
+On 0.118, as on 0.117, `oneof` is checked at parse time only: a command declared `-> oneof<string, nothing>` that returns an int raises no runtime error.
 
 ### @example Attributes
 

@@ -6,7 +6,7 @@ description: This skill should be used when generating Nushell custom completion
 # Nushell Custom Completions
 
 Generate completions for Nushell commands following these patterns.
-The completer model below is the 0.116 one, which 0.117 keeps: one input record and one output format for parameter completers, command-wide completers, the external completer and menu sources.
+The completer model below is the 0.116 one, which 0.117 and 0.118 keep: one input record and one output format for parameter completers, command-wide completers, the external completer and menu sources.
 
 ## Quick Reference
 
@@ -35,8 +35,24 @@ def go2 [direction: string@$directions] { $direction }
 
 Builtins use the same pattern — since 0.115 the unit argument of `format duration` and `format filesize` completes from such a list (`1sec | format duration <Tab>` offers `day`, `hr`, `min`, ...).
 
-With a type alias (v0.117), the completer goes on the parameter: `def paint [color: Color@[red green blue]]`.
-`type Color = string@[red green blue]` is a parse error: "Type specifications do not support custom completers".
+The completer goes after the whole type of the parameter, never inside it:
+
+- With a type alias (v0.117), write `def paint [color: Color@[red green blue]]`.
+  `type Color = string@[red green blue]` is a parse error: "Type specifications do not support custom completers".
+- With a generic type, write `oneof<string, int>@[a b]` or `list<string>@[a b]`.
+  `oneof<string@[a b]>` is the same parse error since v0.118, with the help "A custom completer goes after the whole parameter type"; 0.117 reported "Unclosed delimiter" there.
+
+## Signatures that 0.118 parses differently
+
+- A parameter takes at most one default value.
+  `def cmd [a = 1 = 2] {}` is a parse error: "A positional parameter or flag can have at most one default value" (0.117 took the last value, `2`).
+  `[a = "x" : int]` (a type after the default) fails with "expected type", and `[= 1]` with "expected parameter or flag".
+- A literal `null` as a flag value counts as leaving the flag out, so the default applies: with `def g [--x: int = 5]`, `g --x null` and `g --x=null` give `5` (0.117: "expected int").
+  An `extern` flag does not take it: `--color null` stays a parse error ("expected string").
+- `{}` passed to a `oneof<cell-path, closure>` parameter is an empty closure (0.117: "found record"); for a plain `cell-path` it is still "expected cell-path, found record".
+- An alias can end with a flag that takes a value: `alias b = build --profile` makes `b release` run `build --profile release` (0.117: "Extra positional argument").
+  `b` alone is a parse error ("Missing flag argument").
+  With `--profile: string@[debug release]`, `'b ' | commandline complete` gives `[debug, release]`, as on 0.117 (see *Completer Inputs*).
 
 ## Completer Inputs (Nu 0.116+)
 
@@ -67,6 +83,7 @@ Print the record a completer would receive, without running any completer:
 
 `place.command` is the command the cursor is in, not the whole line: after `ls | ^foo --bar b` it is `[foo, --bar, b]`.
 Aliases are expanded, and an unfinished argument stays one word (`foo [a b` gives `[foo, "[a b"]`).
+After `alias b = build --profile`, `b ` gives `kind: flag-value, flag: profile` and `command: [build, --profile, ""]`.
 An empty slot adds a trailing `""` (`git checkout ` gives `[git, checkout, ""]`).
 **The head is one item even when it has spaces.**
 For a bare external, `git checkout mai` is `[git, checkout, mai]`.
@@ -127,11 +144,12 @@ Envelope keys:
   - `case_sensitive` — default from `$env.config.completions.case_sensitive`
   - `completion_algorithm` — `prefix`, `substring` or `fuzzy`; default from `$env.config.completions.algorithm`
   - `match_description` — `true` also matches the typed text against `description`
+  - `cache` — `false` keeps the result out of the completion cache, so the completer runs again on a later prompt (v0.118; see *Completion Caching*); default `true`
   - `positional` — removed (v0.117) and ignored: `positional: false` now gets the configured algorithm (prefix by default), where 0.116 switched prefix to substring.
     Write `completion_algorithm: substring`.
 
 An unknown key — a typo, or `positional` — is ignored, with no warning on screen.
-Run `nu --log-level error` to see it: ``a completion options has no `positional` field, so it is ignored; expected one of filter, sort, case_sensitive, match_description, completion_algorithm``.
+Run `nu --log-level error` to see it: ``a completion options has no `positional` field, so it is ignored; expected one of filter, cache, sort, case_sensitive, match_description, completion_algorithm``.
 
 Suggestion record fields:
 
@@ -222,7 +240,9 @@ Completers run on a background worker.
 A completer that needs the terminal — `input list`, `fzf` — must carry `@interactive`; it then runs on the line editor thread, which waits until the picker returns.
 A picker may return a bare string: it becomes the one suggestion and is inserted.
 Return one value from a picker.
-When an interactive completer returns several items with a common prefix, the prefix is inserted and the completer runs a second time on the longer text — a picker would open twice.
+When a completer returns several items with a common prefix, Tab inserts the prefix.
+Since v0.118, when all the items replace the same span, the menu keeps them over the inserted prefix and does not ask the completer again (reedline 0.54; source-checked, not run: needs a terminal).
+In 0.117 the completer ran a second time on the longer text, so a picker opened twice.
 
 ```nu
 @interactive
@@ -260,7 +280,25 @@ Don't write `$place.command | split row ' '`: it also splits arguments that cont
 
 Return `null` to decline (file completion answers); `{completions: [...], fallback: true}` adds file completion under your list.
 
-When an extern with `@complete external` declares a flag that the external completer also suggests, `--f<Tab>` lists it once (v0.117; 0.116 listed it twice).
+Flags at a flag token, for an extern with `@complete external`:
+
+- A flag that the extern declares and the external completer also suggests is listed once (v0.117), also when carapace returns it with a trailing space, as `--limit ` (v0.118; 0.117 gave `[--limit, "--limit "]`).
+- The flags of the external completer are added to the answer of an argument completer (v0.118); in the example below, 0.117 gave only `[--limit]` for `foo -`.
+  At an argument token, the argument completer still answers alone.
+
+```nu
+$env.config.completions.external.completer = {|place|
+    let typed = $place.command | last
+    ['--dry-run ' '--limit ' '-n' 'from-external'] | where { str starts-with $typed }
+}
+def "nu-complete remotes" [] { [origin upstream] }
+@complete external
+extern foo [--limit: int ...args: string@"nu-complete remotes"]
+'foo -' | commandline complete
+# => [--limit, "--dry-run ", -n]
+'foo ' | commandline complete
+# => [origin, upstream]
+```
 
 ## Menu Sources (Nu 0.116+)
 
@@ -293,7 +331,12 @@ So a completer that writes a file into the cwd invalidates its own entry.
 Two things follow for a completer that shells out for live data:
 
 - Data that changes without touching any of those (a new git branch, say) can be served stale until something else invalidates the entry.
+  Return `{completions: [...], options: {cache: false}}` (v0.118) to keep that completer out of the cache; the other completers stay cached.
+  When a fallback source joins such a result, the combined answer is not cached either (source-checked).
 - While iterating on a completer, set `$env.config.completions.cache_size = 0` so you always see what the current code returns.
+  A completer's `print` shows above the prompt since v0.118; before, it could break the prompt and the menu (release notes only).
+
+Plugin completions are never cached (v0.118, source-checked).
 
 ## `commandline complete` (Nu 0.114+)
 
@@ -330,6 +373,12 @@ def "nu-complete nu-scripts" [token: record] {
 # => ['"from ndjson"' '"from jsonl"' '"to ndjson"' ...] — a name with a space comes back quoted, ready to insert
 ```
 
+Since v0.118, more builtin arguments complete:
+
+- `help`, `help commands` and `help externs` complete command names: `'help with' | commandline complete` gives `[with-env]`.
+- `overlay hide` completes the active overlays.
+- `--content-type` of `http` and its subcommands completes `application/json`, `application/x-www-form-urlencoded` and `multipart/form-data`.
+
 Don't hand-write a completer to paper over a missing builtin completion here.
 
 ## Persistent Menus (Nu 0.116+)
@@ -357,6 +406,8 @@ What an extern passes to the tool:
 - An undeclared flag reaches the tool as typed, unless the extern is `--strict` (below).
 - A declared short flag reaches the tool under its long name: with `--count(-n): string`, `tool -n 3` runs `tool --count 3`.
   Declare a short flag under a long name the tool accepts, or alone (`-n: string`), which passes `-n`.
+- A short flag with its value attached reaches the tool as typed (v0.118): with `-j: int`, `make -j8` passes `-j8`, and with `--count(-n): string`, `tool -n3` passes `-n3`, not `--count`.
+  0.117 refused it: "Only the last flag in a short flag batch can take an argument".
 - A typed parameter passes its parsed value, not the text: `x: int` sends `007` as `7`.
   Since v0.117, `x: oneof<string, int>` does the same (0.116 sent `007`); type the parameter `string` to pass the text unchanged.
 - An unknown flag inside a declared flag's value, as in `rg --max-count (ls --bogus) foo`, is a parse error (v0.117), also for a `def --wrapped`.
@@ -379,7 +430,7 @@ rg --hiden foo .
 
 - Positional arguments, `--` and the arguments after it still reach the tool.
 - An undeclared `--help` still reaches the tool.
-  An undeclared `-h` is a parse error: declare it alone (`-h`), never as `--help(-h)` (see *Never Declare `--help`*).
+  An undeclared `-h` is a parse error: declare it alone (`-h`), never as `--help(-h)` (see *Declaring `--help`*).
 
 ### `generate completions` (v0.117)
 
@@ -421,8 +472,9 @@ export extern "fd" [
 ]
 ```
 
-A generated extern declares `--help` whenever its source lists it, and that breaks the tool's own help: `rg --help` prints Nushell's usage of the extern (see *Never Declare `--help`*).
-`--tool-help` (v0.117.1) leaves `--help` undeclared, so it reaches the tool, and keeps a short name paired with it, such as `-h`, as a switch of its own.
+A generated extern declares `--help(-h)` whenever its source lists the pair.
+Since v0.118 the declared `--help` reaches the tool, but `-h` reaches it as `--help` (see *Declaring `--help`*): with the rg module, `rg -h` prints the long help of `rg --help`, not the short summary of `^rg -h`.
+`--tool-help` (v0.118) leaves `--help` undeclared and keeps `-h` as a switch of its own, so `-h` reaches the tool as `-h`.
 `save --force` creates the autoload directory when it is missing; a plain `save` fails there with `directory_not_found`.
 
 ```nu
@@ -431,7 +483,7 @@ generate completions rg --tool-help
 | save --force ($dir | path join rg-completions.nu)
 ```
 
-0.117.0 has no `--tool-help` (source-checked at the tag): remove the `--help` lines before you save.
+In 0.117.0 a declared `--help` printed Nushell's usage of the extern, and `--tool-help` is an unknown flag: remove the `--help` lines before you save.
 
 ```nu
 generate completions rg
@@ -445,27 +497,36 @@ generate completions rg
 - Read the module before you rely on it: a man page can give a wrong type or description, such as `-c: string # =<value> Pass a configuration parameter` for git.
 - A tool with the name of a builtin is refused: `generate completions ls` says that an extern with its name would replace it.
 
-## Never Declare `--help`
+## Declaring `--help`
 
-An `extern` or a `def --wrapped` that declares `--help` prints Nushell's usage of its signature for `--help`, instead of running the tool.
-`--help(-h)` takes `-h` as well.
-An undeclared `--help` or `-h`, and a short-only `-h`, reach the tool.
-A plain `def` cannot declare `--help` at all since v0.117: "The `--help` flag is reserved".
+What a declared `--help` does depends on the kind of command:
+
+- `extern` (v0.118): `--help` reaches the tool, and `help <name>` shows the usage of the extern.
+  In 0.117 it printed Nushell's usage of the extern instead of running the tool.
+- `def --wrapped`: `--help` still prints Nushell's usage of the signature, so the wrapped tool never gets it.
+- A plain `def` cannot declare `--help` at all since v0.117: "The `--help` flag is reserved".
+
+An undeclared `--help` or `-h`, and a short-only `-h`, reach the tool unchanged.
+
+Never pair the two as `--help(-h)`.
+A declared short flag reaches the tool under its long name (see *For Extern Commands*), so `-h` arrives as `--help`.
+That breaks every tool where `-h` means something else, such as `df -h` and `free -h` (human-readable sizes):
 
 ```nu
-# ❌ WRONG — `fd --help` now prints `Usage: > fd {flags} (pattern) ...(args)`
-export extern main [ pattern?: string --help(-h) --hidden ]
+# ❌ WRONG — `df -h .` runs `df --help .` and prints the usage of df
+export extern df [ --help(-h) ...paths: string ]
 
-# ✅ CORRECT — leave it out; nushell passes --help and -h through to the binary
-export extern main [ pattern?: string --hidden ]
+# ✅ CORRECT — leave both out; nushell passes --help and -h through to the binary
+export extern df [ ...paths: string ]
 
 # ✅ CORRECT for --strict, which rejects an undeclared -h: declare -h alone
-export extern --strict main [ pattern?: string -h --hidden ]
+export extern --strict df [ --help -h ...paths: string ]
 ```
 
-Leave it undeclared even though the tool's own `--help` output lists it.
-That listing is exactly the trap: the natural move is to declare every flag you see, and three separate agents writing three separate completion files each reproduced this bug independently, breaking `hx`, `fd`, `chafa`, `zellij`, `lazygit`, `rg`, `vd` and `delta`.
-`generate completions` falls into the same trap: without `--tool-help`, a module it writes declares `--help` whenever the source lists it.
+Declare `-h` alone even though the tool's own `--help` output lists `-h, --help`.
+That listing is the trap: the natural move is to declare every flag you see.
+Before v0.118 the same trap broke `--help` itself, and agents that wrote completion files reproduced it in `hx`, `fd`, `chafa`, `zellij`, `lazygit`, `rg`, `vd` and `delta`.
+`generate completions` falls into it too: without `--tool-help`, a module it writes declares `--help(-h)` whenever the source lists the pair.
 
 ## Module Naming Rule
 

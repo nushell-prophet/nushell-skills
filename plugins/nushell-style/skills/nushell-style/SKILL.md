@@ -1,6 +1,6 @@
 ---
 name: nushell-style
-description: This skill should be used when writing, editing, reviewing, or debugging Nushell (.nu) files. Covers opinionated pipeline composition, command choices (where vs each-if, match vs if/else, get --optional), formatting conventions (Topiary), type signatures, module structure, testing with nutest (unit tests, snapshot tests, @example attributes, coverage), NUON data format, the fancy-regex flavor behind =~ and --regex flags, toolkit.nu patterns, nu --ide-check debugging, the Nushell MCP server, the `tui` command family (pickers, forms and panes, tested headlessly with `tui debug`), and migration guide for updating scripts across Nushell versions (0.100–0.117: breaking changes, renamed commands, new idioms). Relevant when the user says "write nushell code," "review my .nu file," "nushell style," "nushell best practices," "format nushell," "nushell pipeline," "nutest," "NUON," "nushell regex," "lookahead," "lookbehind," "backreference," "nu --ide-check," "nushell MCP," "tui," "terminal UI," "picker," "tui debug," "update nushell script," "nushell breaking changes," or "nushell migration."
+description: This skill should be used when writing, editing, reviewing, or debugging Nushell (.nu) files. Covers opinionated pipeline composition, command choices (where vs each-if, match vs if/else, get --optional), formatting conventions (Topiary), type signatures, module structure, testing with nutest (unit tests, snapshot tests, @example attributes, coverage), NUON data format, the fancy-regex flavor behind =~ and --regex flags, toolkit.nu patterns, nu --ide-check debugging, the Nushell MCP server, the `tui` command family (pickers, forms and panes, tested headlessly with `tui debug`), and migration guide for updating scripts across Nushell versions (0.100–0.118: breaking changes, renamed commands, new idioms). Relevant when the user says "write nushell code," "review my .nu file," "nushell style," "nushell best practices," "format nushell," "nushell pipeline," "nutest," "NUON," "nushell regex," "lookahead," "lookbehind," "backreference," "nu --ide-check," "nushell MCP," "tui," "terminal UI," "picker," "tui debug," "update nushell script," "nushell breaking changes," or "nushell migration."
 ---
 
 # Nushell Code Style Guide
@@ -17,8 +17,8 @@ description: This skill should be used when writing, editing, reviewing, or debu
 - `references/toolkit.md` — toolkit.nu, repo utilities, commit conventions
 - `references/mcp.md` — Nushell as MCP server (`nu --mcp`), tools, persistent state
 - `references/tui.md` — the `tui` family: pickers, forms and panes from a pipeline, tested headlessly with `tui debug`
-- `references/migration.md` — breaking changes, renamed commands, new idioms (0.100 → 0.117)
-- `references/enhancements.md` — new features to improve existing scripts (0.100 → 0.117)
+- `references/migration.md` — breaking changes, renamed commands, new idioms (0.100 → 0.118)
+- `references/enhancements.md` — new features to improve existing scripts (0.100 → 0.118)
 
 ---
 
@@ -31,6 +31,7 @@ dotnu diagnose file.nu
 ```
 
 It filters `nu --ide-check` output to real diagnostics and resolves byte spans to line numbers with source context — see `references/debugging.md`.
+Since 0.118 it misses parse warnings, because `--ide-check` prints errors only: an error inside an `@example` block (`nu-check` returns `false` on it) and a range that counts down, as `5..1` (only a run of the file prints it).
 Without dotnu, the raw fallback is:
 
 ```bash
@@ -51,7 +52,7 @@ That redirect syntax is Nushell-only.
 ## Agent Tip: `else` Sits on the Line of the Closing Brace
 
 `else` has to sit on the same line as the closing brace: `} else {`, `} else if $x { … }`.
-A line that *starts* with `else` gives ``Command `else` not found``.
+A line that *starts* with `else` gives ``Command `else` not found`` up to 0.117, and the parse error `nu::parser::else_on_new_line` since 0.118.
 The bodies may span as many lines as you want — only the position of `else` matters.
 
 ## Agent Tip: Parentheses in `where` Turn a Column Name into a Command
@@ -109,8 +110,25 @@ open x.md | save y.md                # ✗ silent — writes the parsed AST as a
 ```
 
 `hide 'from md'` turns the conversion off.
-In a script it covers the whole file: measured on 0.116 and 0.117, `open` calls on lines *above* a top-level `hide` also returned text — so put it at the top, where it reads as it runs.
-Only a top-level `hide` works: inside `do { }` or a `def` body it leaves `open` converting, on both versions.
+In a script it covers the whole file: measured on 0.116 to 0.118, `open` calls on lines *above* a top-level `hide` also returned text — so put it at the top, where it reads as it runs.
+Only a top-level `hide` works: inside `do { }` or a `def` body it leaves `open` converting, on all three versions.
+
+## Agent Tip: Breaks in 0.118
+
+These change results with no error:
+
+```nushell
+1..5 | reverse                # ✓ count down
+5..1 | each { $in }           # ✗ [] — ranges only count up; 1..-1 is empty outside slices too
+open data.csv | into int size # ✓ every csv/tsv field is a string now
+do { let n = length; $in | first $n }   # ✗ statements before the first $in get no input
+```
+
+On Linux and macOS `$env` names are case-sensitive: `$env.home` is not `$env.HOME`.
+`$env.PROMPT_COMMAND` is no longer set by default: read `$env.config.prompt.left`.
+A `try` without `catch` now sets `$env.LAST_EXIT_CODE` to the code of the failure that it handled, as a `try` with `catch` already did.
+
+See `references/migration.md` for the rest of the 0.118 breaks.
 
 ## Agent Tip: Breaks in 0.117
 

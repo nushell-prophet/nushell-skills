@@ -38,6 +38,18 @@ export def 'main release' [--major --minor] { ... }
 Split compute from rendering: `collect-*` functions return flat rows and print nothing, so every entry point (`test`, `test-unit`, `test-integration`) shares one renderer and one output-mode decision.
 See [Output Mode](#output-mode-auto-detect-failures-only) below.
 
+Since 0.118, `nu toolkit.nu <subcommand> <args>` gives each argument to `main` as text, never as code.
+On 0.117 an argument such as `'--x;print INJECTED'`, `'o>' out.txt` or `'...$env.PATH'` ran or expanded: the first printed `INJECTED`, the second wrote a file; now each one arrives as the same string.
+A typed parameter still converts its argument: `nu toolkit.nu test 5` gives an `int`, and `'(1 + 2)'` there is a parse error, not `3`.
+
+`exit` inside a closure ends the script, whatever command reads the stream: `[1 2 3] | each {|x| if $x == 2 { exit 7 }; $x } | last` exits with 7 (0.118); 0.117 printed `3`, ran the rest of the script and exited 0.
+`do --ignore-errors` does not hide an `exit` either; on 0.117 it ignored the `exit` and the script went on.
+An error in an item that `last`, `skip`, `get` or a similar command drops also stops the script now; on 0.117 the run went on with exit code 0.
+
+A `try` without `catch` sets `$env.LAST_EXIT_CODE` to the code of the failure that it handled, or 1 when the error has none (0.118): after `try { ^sh -c 'exit 7' }` it is 7, where 0.117 kept the old code.
+A subcommand that reads `$env.LAST_EXIT_CODE` after such a `try` sees that failure, so reset it with `$env.LAST_EXIT_CODE = 0` where the failure is expected.
+The exit code of the script does not change: a script that ends with `try { ^false }` still exits 0.
+
 ## Common Subcommands
 
 - `main test` — run all tests (unit + integration)
@@ -113,7 +125,7 @@ Two rules make this safe:
 **The JSON channel always carries every row.**
 Failures-only trimming is a human-view choice; a machine consumer filters itself.
 Serialize to JSON (not a bare Nushell table) because structured values don't survive crossing the `nu toolkit.nu ...` subprocess boundary.
-Route status notes (`Staged: …`, "nutest not found") to stderr with `print -e` so they never corrupt the JSON on stdout.
+Route status notes (`Staged: …`, "nutest not found") to stderr with `print --stderr` so they never corrupt the JSON on stdout.
 
 ## Conditional Module Availability
 

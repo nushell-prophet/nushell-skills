@@ -1,4 +1,4 @@
-# New Nushell Features for Better Scripts (0.100 → 0.117)
+# New Nushell Features for Better Scripts (0.100 → 0.118)
 
 Modern idioms and new capabilities to improve existing Nushell code.
 Version noted as `(v0.NNN)`.
@@ -22,6 +22,47 @@ ls | get name | let files
 http get $url | let data | get items | length
 # $data holds the full response
 ```
+
+### `$in` streams through a custom command (v0.118)
+
+A block that pipes `$in` once streams it now, also after setup statements.
+So a filter wrapped in a `def` works on endless input such as `tail -f`, and a big file does not sit in memory.
+On 0.117 `$in` collected all of the input first, and the two calls below never ended.
+
+```nushell
+def errors [] { $in | lines | where $it =~ error }
+^tail -f app.log | errors | first 1           # => ["error one"] at once   (0.117: waits for tail to end)
+
+def top [] { let n = 3; $in | first $n }
+1.. | each {|i| $i } | top                    # => [1, 2, 3]   (0.117: hangs)
+^printf 'abc\n' | do { $in | describe }       # => byte stream   (0.117: string)
+```
+
+`$in` still collects when the block uses it twice or as a value: `let x = $in`, `match $in`, `$in.0`.
+`view ir { … }` shows a `collect` instruction where that happens.
+
+Two changes come with it; `migration.md` has the details:
+
+- The statements before the first `$in` get no input.
+  `[1 2 3] | do { length | print; $in | length }` prints `0` now; write `$in | length | print`.
+- `save` can start to write before the input is read.
+  `^cat f | do { $in | save --force f }` empties `f`; put `collect` before `save` to edit a file in place.
+
+### `drop`, `ls` and `from ssv` stream (v0.118)
+
+`drop N` passes rows on while the input still runs and holds only the last `N`.
+`ls` without `--threads` reads each entry as the next command asks for it (release notes only): use `ls | collect | each …` when the loop changes the same directory.
+`from ssv` gives rows before its input ends.
+`str length`, `bytes length`, `str starts-with`, `str ends-with` and `str contains` read a byte stream in constant memory (release notes only).
+
+```nushell
+1.. | each {|i| $i } | drop 2 | first 3                        # => [1, 2, 3]   (0.117: hangs)
+1.. | each {|i| $"($i) x" } | to text | from ssv --noheaders | first   # => {"column0": "1 x"}
+```
+
+A stream that reaches `save` of the file it came from is an error when `open` read the file: `open a.txt | lines | skip 1 | save --force a.txt` gives `pipeline input and output are the same file` (0.117 emptied the file).
+Nushell cannot see that when an external reads the file: `^cat a.txt | lines | drop 1 | save --force a.txt` now empties it.
+In both cases add `collect` before `save`.
 
 ### `each --flatten` — stream through without collecting (v0.108)
 
@@ -168,6 +209,48 @@ try { ^sh -c 'echo out; echo err >&2' } finally { } | complete
 When `catch` handles a failed external, its stderr is now printed, also after `| ignore`; 0.116 dropped it.
 On 0.116, `try { ^cmd } catch { … } | ignore` also ran `catch` when a successful external wrote to stderr.
 
+### `try` piped into `ignore`, `complete`, `save` or `tee` (v0.118)
+
+From 0.114 to 0.117 such a `try` skipped its `catch` when the last command of the `try` block failed.
+The usual case is a custom command that ends in a `try`, called as `my-command | ignore`.
+Since 0.118 `catch` runs as it does without the pipe.
+
+```nushell
+def f [] { try { error make {msg: boom} } catch { print caught } }
+f | ignore                                                         # prints caught   (0.117: the boom error)
+try { error make {msg: boom} } catch { 'fallback' } | ignore --stderr   # => fallback   (0.117: null)
+```
+
+In the same case `finally` gets the error record, as it does elsewhere, so reading `$e.msg` there does not raise the error again.
+
+### `try` sets `$env.LAST_EXIT_CODE` (v0.118)
+
+A `try` without `catch` now leaves the code of the failure it handled, or 1 for an error with no code.
+A later command that sets a code replaces it; nothing resets it to 0 by itself.
+
+```nushell
+$env.LAST_EXIT_CODE = 5
+try { ^sh -c 'exit 7' }
+$env.LAST_EXIT_CODE   # => 7   (0.117: 5)
+try { ^false } catch { $env.LAST_EXIT_CODE = 0 }   # reset it where 0 is the right answer
+```
+
+`nu --commands 'try { error make {msg: x} }'` still exits 0.
+`migration.md` lists the prompt and hook cases.
+
+### An error in a stream reaches `catch` (v0.118)
+
+`last`, `skip`, `get`, `drop` and the other commands that read an item and drop it now raise its error.
+On 0.117 `[1 2 3] | each {…error on 2…} | last` returned `3` with exit code 0; now `try` around it catches `boom`.
+To keep going past a failed item, put the `try` inside the closure:
+
+```nushell
+[1 2 3] | each {|x| try { if $x == 2 { error make {msg: bad} }; $x } catch { -1 } }   # => [1, -1, 3]
+```
+
+A closure that fails in `take while`, `skip while`, `chunk-by` or `split list` raises its error too, as in `where`: write `$r.a?` for a column that can be missing.
+`migration.md` has the full list.
+
 ### Simplified `error make` (v0.110)
 
 ```nushell
@@ -202,6 +285,10 @@ Since 0.117 the error is `nu::shell::access_empty_content` ("Cannot access empty
 try { [] | first --strict } catch {|e| $e.details.code }   # => nu::shell::access_empty_content
 ```
 
+Since 0.118 `--strict` also holds with a row count: `[] | first --strict 1` is an error (0.117: `[]`), and so is `last --strict 1`.
+Without `--strict`, `first` on the empty output of an external returns `nothing`, as `last` did already.
+So `try { ^cmd | first } catch { … }` no longer runs `catch` for empty output (0.117 did); write `first --strict` to keep the error.
+
 ### Catch error record: structured access (v0.100, reworked v0.114)
 
 ```nushell
@@ -215,6 +302,42 @@ Since 0.114 each label also carries a `location` record — file name plus file-
 ---
 
 ## Data Manipulation
+
+### Destructuring patterns: `let`, `mut`, `const`, `for`, closure parameters (v0.118)
+
+These take the patterns of `match`, with `$name` for each binding.
+`{…}` takes a record apart by field name, `[…]` takes a list apart by position.
+One step replaces a `let` per field and the `$row.field` reads.
+
+```nushell
+let {$name, $size} = {name: nu, size: 42}                 # $name = nu, $size = 42
+let {server: {$host, $port}} = {server: {host: localhost, port: 80}}
+let [$head, ..$tail] = [1 2 3]                            # $tail = [2, 3]
+[[name size]; [a.txt 10] [b.txt 20]] | each {|{$name, $size}| $"($name) is ($size)" }
+# => ["a.txt is 10", "b.txt is 20"]
+for {$name, $v} in [{name: a, v: 1}] { print $"($name)=($v)" }   # prints a=1
+mut a = 1; mut b = 2; [$a, $b] = [$b, $a]                 # swap: $a = 2, $b = 1
+try { error make {msg: boom} } catch {|{$msg}| $msg }     # => boom
+```
+
+The pieces, also new in `match`:
+
+- `$y?` binds `null` when the field or item is missing.
+- `$port = 8080` gives a default: `let {$host, $port = 8080} = {host: localhost}` sets `$port` to 8080.
+- `..$rest` collects the other fields or items: `let {$name, ..$rest} = {name: a, size: 1}` gives `{size: 1}`.
+- A type covers the whole pattern: `let {$x}: record<x: int> = $r`.
+
+A table is a list of records, so its pattern is `[{…}]` for one row or `[{…}, ..]` for the first row.
+`parse` returns a table even for one match:
+
+```nushell
+let [{$user, $host}] = 'alice@example.com' | parse '{user}@{host}'   # $host = example.com
+```
+
+A wrong shape is a parse error when the type is known, with the right shape in the help: `let {$user} = … | parse …` says `expected record, found table` and suggests `[{...}]`.
+A missing field is a runtime error (`Pattern doesn't fit the value`) whose help lists the fields the record has.
+`def` parameters do not take patterns (`A command's parameter can't be a pattern`): take a record parameter and destructure it with `let` in the body.
+On 0.117 `let {$a} = {a: 1}` was a parse error (`expected valid variable name`).
 
 ### `record where` / `each` / `walk` / `apply` — fields without `transpose` (v0.117)
 
@@ -297,6 +420,45 @@ Lazily streamed.
 [1] | append 2 3 4   # => [1 2 3 4]  (was: | append 2 | append 3 ...)
 ```
 
+### Ranges: lists of numbers, intervals, steps in slices (v0.118)
+
+A range with an end works where a list goes: as command input, in a spread, with `++`.
+It also equals the list it counts through.
+A parameter typed `list<int>` still rejects a range: spread it, `[...(1..4)]`.
+
+```nushell
+1..5 | skip 1              # => [2, 3, 4, 5]   (0.117: Command does not support range input.)
+[0 ...(1..3) 9]            # => [0, 1, 2, 3, 9]
+(1..3) ++ [0]              # => [1, 2, 3, 0]
+(1..3) == [1 2 3]          # => true   (0.117: false)
+0..0.1..0.3 | math sin     # math sin/cos/tan, ln, exp take a range
+```
+
+`in` and a `match` pattern ask whether a number lies between the ends, so floats fit too.
+A range with a step is an error there (`A range with a step isn't an interval`); spread it to ask whether counting reaches a number.
+
+```nushell
+2.5 in 1..3                                    # => true   (0.117: false)
+match 2.5 { 1..3 => 'between', _ => 'outside' }   # => between
+7 in [...(1..3..9)]                            # => true
+```
+
+A slice takes every step-th position, and a negative end counts from the back.
+A negative start needs no parentheses now.
+This holds in `slice`, `str substring`, `bytes at` and `drop nth`.
+
+```nushell
+[a b c d e] | slice 0..2..4      # => [a, c, e]   (0.117: [a, b, c, d, e])
+[a b c d e] | slice -2..         # => [d, e]
+[a b c d e] | drop nth 1..-2     # => [a, e]
+'abcdef' | str substring 0..2..5 # => ace
+```
+
+A range only counts up: `5..1` is empty, and the parser warns about a literal one.
+Count down with `1..5 | reverse`.
+Outside a slice, a negative end is a plain number, so `0..($n - 1)` is empty for `$n = 0` instead of `[0, -1]`.
+`migration.md` has the breaking cases.
+
 ### `chunk-by` — group consecutive elements (v0.101, row conditions v0.116)
 
 ```nushell
@@ -316,6 +478,14 @@ $record | transpose k v | where v != null | transpose --header-row
 
 # after
 {a: 1 b: null c: 3} | compact   # => {a: 1, c: 3}
+```
+
+Since 0.118 a column argument is a cell path, so `compact` checks a nested field.
+Quote the name of a column that holds a dot.
+
+```nushell
+[{labels: {c: 1}} {labels: {c: null}}] | compact labels.c   # => [[labels]; [{c: 1}]]   (0.117: [])
+[{"a.b": 1} {"a.b": null}] | compact "a.b"                  # => [["a.b"]; [1]]
 ```
 
 ### `default --empty` (v0.103)
@@ -370,6 +540,15 @@ The last occurrence wins, in the position of the first.
 ```nushell
 [Apple apple APPLE pear] | uniq --ignore-case               # => [Apple, pear]
 [Apple apple APPLE pear] | uniq --ignore-case --keep-last   # => [APPLE, pear]
+```
+
+### `sort-by` runs a key closure once per item (v0.118)
+
+So a key closure that is slow or has side effects (`http get`, `^cmd`, `print`) is fine there now; no need to compute the key with `insert` first.
+The release notes measure 20,000 rows sorted by a closure in 13 ms instead of 234 ms (release notes only).
+
+```nushell
+[3 1 2] | sort-by {|x| print $"key ($x)"; $x }   # prints 3 key lines => [1, 2, 3]   (0.117: 6 key lines)
 ```
 
 ### `join --prefix` / `--suffix` (v0.111)
@@ -467,9 +646,9 @@ wraps-first      # => 1
 wraps-first 2    # => [1, 2]
 ```
 
-### Named flags given `null` (v0.116)
+### Named flags given `null` (v0.116, literal `null` v0.118)
 
-A named flag given `null` now follows its type:
+A named flag given `null` follows its type:
 
 - the type does not accept `nothing` (`--x: int`, `--preserve: list<string>`) — the flag counts as not passed, so its default applies
 - the type accepts `nothing` (`--x: any`, `--x: oneof<int, nothing>`) — `null` is passed through
@@ -486,8 +665,12 @@ def g [--x: int = 5] { $x }
 let maybe = null
 g --x=$maybe   # => 5
 g --x=(null)   # => 5
-g --x=null     # parse error: expected int — a literal null is checked at parse time
+g --x=null     # => 5   (0.117: parse error, expected int)
+g --x null     # => 5
 ```
+
+A switch is different: since 0.118 a value that is not a bool is an error (`Can't convert to bool.`), also through an `any` variable.
+`let x: any = 5; f --sw=$x` gave `5` inside `f` on 0.117; pass a bool, such as `--sw=($x != 0)`.
 
 ### Record spread into named flags (v0.116)
 
@@ -690,6 +873,16 @@ char back_slash      # => \   (also: bslash)
 On 0.115 all three were errors.
 Strip thousands separators yourself before converting (`str replace --all ',' ''`).
 
+### `into int` / `into duration` accept surrounding whitespace (v0.118)
+
+A value read with `open --raw` or from an external converts without `str trim` first.
+`into int` on a decimal string truncates.
+
+```nushell
+"2.5\n" | into int       # => 2   (0.117: Can't convert to int.)
+" 15 " | into duration   # => 15ns
+```
+
 ### `hash sha512` (v0.116)
 
 ```nushell
@@ -741,9 +934,8 @@ Also new in 0.115:
 - `into semver` accepts a list, and a cell path to convert in place: `$nu.os-info | into semver kernel_version`, `["1.2.0" "0.3.12"] | into semver`.
 - A single semver no longer renders as a one-row table, and semver values print in `cyan_bold`.
 
-Note: semver is a custom value, so `to nuon` on it fails — and `try` does not catch that error (0.115.1 to 0.117; run on 0.116.0 and on the 0.117 release commit).
-A closure fails the same way, so the trap is `to nuon` on any value it cannot write, not semver alone.
-When `to nuon` is not the last statement of the `try` body, no error shows at all.
+Note: semver is a custom value, so `to nuon` on it fails with `Unsupported input`, as on a closure.
+From 0.115.1 to 0.117 `try` did not catch that error, and inside a longer `try` body no error showed at all; since 0.118 `catch` gets it.
 Convert with `into string` or `into record` before serializing; `to json` already writes it as a string.
 Since 0.116 `into string` on a semver is typed as `string`, so it also fits a typed position such as `path join` (0.115 rejected it at parse time).
 
@@ -751,27 +943,46 @@ Since 0.116 `into string` on a semver is typed as `string`, so it also fits a ty
 
 ## Dates & Time
 
-### `date from-human` (v0.104)
+### `date from-human` (v0.104, GNU syntax v0.118)
 
 The text comes as pipeline input; an argument is a parse error.
-It ignores a 12-hour time such as `6pm` without an error and keeps the current time of day — write `18:00`.
+Since 0.118 it reads GNU `date` syntax, after it rewrites common English: `at` and `and` go, and `in 3 days` becomes `3 days`.
+So a 12-hour time reads right; 0.117 ignored `6pm` and kept the current time of day.
+A phrase with no time of day, such as `friday`, still keeps the current time of day.
+A leading `TZ="Zone"` reads the text in that zone, and text it cannot read is an error (`Incorrect value.`).
 
 ```nushell
-'friday 18:00' | date from-human        # => next Friday, 18:00
-'next Friday at 6pm' | date from-human  # => next Friday, at the current time of day
+'next Friday at 6pm' | date from-human                  # => next Friday, 18:00   (0.117: at the current time of day)
+'10 hours and 5 minutes ago' | date from-human
+'TZ="Europe/Paris" 2025-01-01 12:00' | date from-human  # => 2025-01-01T12:00:00+01:00
 ```
 
-Since 0.117 `into datetime` also reads relative dates such as `tomorrow 10am` and `3 days ago`, with GNU `date -d` rules that differ from `date from-human` in places; `migration.md` has the differences.
+Since 0.117 `into datetime` also reads relative dates such as `tomorrow 10am` and `3 days ago` with GNU `date -d` rules, but without the English rewrites: `'next Friday at 6pm' | into datetime` is an error.
+`migration.md` has the other differences.
 
-### `into datetime`: IANA zones, `--formats` (v0.117)
+### `into datetime`: IANA zones, `--formats` (v0.117), zones for strings, `--unit` (v0.118)
 
-`--timezone` takes any zone from `date list-timezone` now (0.116: `Type mismatch`).
-It applies to integer timestamps and to `--format` input; in a free-form string, write the zone into the string.
+`--timezone` takes any zone from `date list-timezone` (0.116: `Type mismatch`).
+Since 0.118 it also applies to a string without `--format`.
+A date without an offset is read in that zone, and a date with its own offset comes back converted to it, the same instant.
+0.117 read such a string in local time.
+With a zone name the result is a zoned date (see below).
+A bad zone or offset is an error for every input now, a datetime included: `Type mismatch.`, labelled `Invalid timezone or offset`.
 
 ```nushell
-1745000000000000000 | into datetime --timezone America/New_York   # => 2025-04-18T14:13:20-04:00
+1745000000000000000 | into datetime --timezone America/New_York   # => 2025-04-18T14:13:20-04:00[America/New_York]
+'2024-07-01 10:00' | into datetime --timezone Asia/Tokyo           # => 2024-07-01T10:00:00+09:00[Asia/Tokyo]   (0.117: 10:00+00:00)
 '2025-04-18 04:04:32 America/New_York' | into datetime            # => 2025-04-18T04:04:32-04:00
 '@1745000000' | into datetime                                     # => 2025-04-18T18:13:20+00:00
+```
+
+An integer is nanoseconds since the epoch.
+Since 0.118 `--unit` (`sec`, `ms`, `us`, `ns`) reads a Unix timestamp in another unit, and a duration counts from the epoch.
+`--unit` does not combine with `--format`.
+
+```nushell
+1614434140123 | into datetime --unit ms                   # => 2021-02-27T13:55:40.123+00:00   (0.117: no flag --unit)
+1614434140123 | into duration --unit ms | into datetime   # => 2021-02-27T13:55:40.123+00:00
 ```
 
 Impossible dates are errors now, and February 29 of a leap year reads right:
@@ -786,6 +997,61 @@ Its columns are `Recognized_Format`, `Format`, `Kind` and `Description`; `Kind` 
 
 ```nushell
 into datetime --formats | where Kind == relative | get Recognized_Format
+```
+
+### Zoned dates: a date can carry an IANA time zone (v0.118)
+
+A date holds an instant and an offset, and now it can also hold a zone such as `America/New_York`.
+A zoned date keeps the right offset after arithmetic across a daylight saving change.
+These give a zoned date:
+
+- a literal with the zone in brackets, as RFC 9557 writes it: `2025-03-29T12:33[America/New_York]`
+- `date to-timezone` and `into datetime --timezone` with a zone name
+- `date now`, when the system names its zone, for example `[Etc/UTC]`
+- `into datetime` on a string with the zone in brackets, `from nuon`, and `into datetime` on a record from `into record`
+
+`date to-timezone UTC` and `date to-timezone '+09:00'` still give a date at a fixed offset.
+
+```nushell
+2025-03-29T12:33[America/New_York] | format date '%+ %Z'             # => 2025-03-29T12:33:00-04:00 EDT
+2026-03-07T12:00[America/New_York] + 1day | format date '%F %T %Z'   # => 2026-03-08 13:00:00 EDT
+2025-11-02T06:30:00Z | date to-timezone America/New_York | into record | select hour timezone offset
+# => {hour: 1, timezone: America/New_York, offset: "-05:00"}
+```
+
+`1day` stays exactly 24 hours, so the second line lands at 13:00 on a day of 23 hours.
+
+- `%Z` prints the abbreviation, `%:Q` the zone name, and `%z` / `%:z` the offset.
+  On a date at a fixed offset `%Z` prints the offset, such as `-05:00`.
+- The display, `to text`, `to md` and string interpolation add the zone: `Sat, 8 Mar 2025 12:00:00 -0500 [America/New_York]`.
+- `to nuon` writes the zone in brackets, and `from nuon` reads it back; the `from nuon` of 0.117 cannot read it.
+  `to json`, `to yaml` and `to toml` write the offset without the zone, and a `to msgpack` round trip comes back in UTC.
+- `==` compares only the instant.
+
+`migration.md` lists what this changes for existing scripts: `%Z`, the display, `into record`.
+
+### `date diff` — calendar difference between dates (v0.118)
+
+Pipe in one date and pass the other.
+The result is a record of units, negative when the argument is the later date.
+`--largest` and `--smallest` pick the units, from `year` to `nanosecond`; time below `--smallest` is dropped, and `week` shows only when one of them is `week`.
+
+```nushell
+2023-05-07T04:08:45+12:00 | date diff 2019-05-10T09:59:12+12:00 --smallest second
+# => {year: 3, month: 11, day: 26, hour: 18, minute: 9, second: 33}
+2024-03-15 | date diff 2024-01-01 --largest week --smallest day   # => {week: 10, day: 4}
+```
+
+Days, months and years are counted in `--time-zone`, or else in the zone or offset of the input.
+In a named zone a day is a calendar day; at a fixed offset it is 24 hours.
+Subtraction still gives the exact duration:
+
+```nushell
+2025-03-09T12:00:00-04:00 | date diff 2025-03-08T12:00:00-05:00 --time-zone America/New_York --largest day --smallest hour
+# => {day: 1, hour: 0}
+2025-03-09T12:00:00-04:00 | date diff 2025-03-08T12:00:00-05:00 --largest day --smallest hour
+# => {day: 0, hour: 23}
+(2025-03-09T12:00:00-04:00) - 2025-03-08T12:00:00-05:00   # => 23hr
 ```
 
 ### `older-than` / `newer-than` — filter by age (v0.117)
@@ -811,6 +1077,8 @@ $rows | where modified newer-than 2wk | get name   # => [new]
 | into datetime
 ```
 
+Since 0.118 a zone name in `timezone` gives a zoned date: `{year: 2025 month: 3 day: 30 hour: 12 timezone: America/New_York} | into datetime` is `2025-03-30T12:00:00-04:00[America/New_York]`.
+
 ### `into duration` from record, float, or hh:mm:ss (v0.104, v0.112)
 
 ```nushell
@@ -818,6 +1086,15 @@ $rows | where modified newer-than 2wk | get name   # => [new]
 1.5 | into duration --unit day
 '16:59:58' | into duration    # => 16hr 59min 58sec
 ```
+
+### `format duration --iso8601` (v0.118)
+
+```nushell
+1hr + 59sec | format duration --iso8601   # => PT1H59S
+-3day | format duration --iso8601         # => -PT72H
+```
+
+For a table column, write `update <column> { format duration --iso8601 }`.
 
 ### `timeit --output` (v0.110)
 
@@ -1012,6 +1289,18 @@ http https://example.com            # GET (no body)
 http https://example.com {data: 1}  # POST (body present)
 ```
 
+### `http --method` — the verb from a value (v0.118)
+
+A script can keep the method in a variable instead of a `match` over `http get`, `http put` and the rest.
+The name is case-insensitive.
+`POST`, `PUT` and `PATCH` need a body, as an argument or from the pipeline; `GET`, `HEAD` and `OPTIONS` ignore piped input.
+
+```nushell
+let method = 'put'                                    # a local server that echoes the method and the body:
+http --method $method http://127.0.0.1:8765/ 'body'   # => PUT body   (0.117: no flag --method)
+http --method post http://127.0.0.1:8765/             # error: Data must be provided either through pipeline or positional argument
+```
+
 ### Auto scheme (v0.105)
 
 ```nushell
@@ -1052,6 +1341,12 @@ http get --unix-socket /var/run/docker.sock http://localhost/containers/json
 
 ```nushell
 '/path/page' | url parse --base 'https://example.com'
+```
+
+Since 0.118 `url parse` takes a list of strings, and cell paths into a record or table:
+
+```nushell
+['https://a.org/p?q=1' 'http://b.org'] | url parse | get host   # => ["a.org", "b.org"]
 ```
 
 ### `url split-query` (v0.100)
@@ -1125,6 +1420,9 @@ Call the original even when shadowed.
 def ls [] { echo 'custom' }
 %ls  # => real ls output
 ```
+
+Since 0.118 a command that hides its own name reaches the builtin too: `def ls [] { hide ls; ls | length }` calls the builtin `ls` (0.117: `Recursion limit (50) reached`).
+`%ls` stays the shorter form.
 
 ### Dynamic `%` sigil dispatch (v0.113, flags v0.117) — last resort
 
@@ -1330,6 +1628,23 @@ match $dir {
 }
 ```
 
+### `match`: ranges, quoted keys, guards in closures (v0.118)
+
+- A range pattern matches every number between its ends, floats too: `match 2.5 { 1..3 => 'between', _ => 'outside' }` gives `between` (0.117: `outside`).
+  A range with a step is an error there; the Ranges entry under Data Manipulation has the rule.
+- A list pattern matches an int range, and `..$rest` binds the rest as a range.
+- A record pattern takes a quoted key, and `$x?` binds `null` for a missing field.
+- A guard inside a closure captures outside variables and sees `$in`; 0.117 failed with `Variable not found`.
+  A guard there cannot read an outside `mut`: copy it into a `let` first.
+- Patterns take the new destructuring pieces too (`$y?`, `$x = default`, `{…, ..$rest}`), see Data Manipulation.
+
+```nushell
+match (1..5) { [$a, ..$rest] => $rest, _ => 'no' }       # => 2..5   (0.117: no)
+match {"a b": 5} { {"a b": $x} => $x, _ => 'no' }        # => 5   (0.117: no)
+match {} { {a: $x?} => $x, _ => 'no' }                  # => null
+[1 5] | each {|x| match $x { _ if $in > 2 => 'big', _ => 'small' } }   # => [small, big]
+```
+
 ### `match` list patterns: `..` / `..$rest` at any position (v0.117)
 
 Items before the rest pattern match the start of the list, items after it match the end.
@@ -1342,10 +1657,12 @@ match [build test] { [.., 'done'] => 'finished', _ => 'running' }   # => running
 match [a] { [$x, ..$mid, $y] => 'two or more', _ => 'short' }      # => short
 ```
 
-### `@structured` — an extern that returns data (v0.117)
+### `@structured` — an extern that returns data (v0.117, decoded at the terminal v0.118)
 
 `@structured [args] { decode }` on an `extern` adds the arguments and decodes the output whenever Nushell uses it: piped into an internal command or saved with `let`.
-To the terminal, `print`, a file, `complete`, `ignore` or another external, the command runs as written.
+Since 0.118 it also decodes the result shown in the terminal, the last statement at the prompt or of a script.
+To `print`, a file, `save`, `tee`, `complete`, `ignore` or another external, and in a statement followed by `;` or a newline, the command runs as written.
+`@structured --pipe-only` keeps the 0.117 rule: the terminal gets the command's own text.
 `^git status` always runs as written.
 
 ```nushell
@@ -1354,10 +1671,10 @@ extern "git status" []
 
 git status | where status =~ M | get file   # runs `git status --porcelain` => ["a.txt"]
 let s = git status                          # => [[status, file]; [" M", "a.txt"], ["??", "b.txt"]]
-git status                                  # git's own text
+git status                                  # the decoded table   (0.117, or with --pipe-only: git's own text)
 ```
 
-The arguments go before the user's own, so a format flag the user passes can break the decode; use `^` then.
+The arguments go before the user's own, at the terminal too, so a format flag the user passes can break the decode; use `^` then, or `--pipe-only` for a command whose terminal output, colors or watch mode must stay its own.
 The `nushell-completions` skill covers externs in full.
 
 ### `tui` — small terminal interfaces from a pipeline (v0.116)
@@ -1428,6 +1745,55 @@ With any of `--indent` / `--tabs` / `--pretty`, table columns are now aligned:
 # ]
 ```
 
+### `from csv` keeps strings, `--infer` converts numbers (v0.118)
+
+Every field of `from csv`, `from tsv` and `open data.csv` is a string now, so `007` and `1E5` stay as written.
+Convert the columns you need, or pass `--infer` to turn fields that parse as numbers into ints and floats, one field at a time.
+`open` runs `from csv` without flags: read the file with `open --raw` to use `--infer`.
+
+```nushell
+"a,b\n1,007\n2,1.5" | from csv            # => [[a, b]; ["1", "007"], ["2", "1.5"]]   (0.117: ints and floats)
+"a,b\n1,007\n2,1.5" | from csv --infer    # => [[a, b]; [1, 7], [2, 1.5]]
+open data.csv | update size { into int }  # => [[name, size]; [a, 10], [b, 9]]
+open --raw data.csv | from csv --infer    # the same here
+```
+
+`--infer` makes ints and floats only: `true` stays a string.
+A repeated header gets a `_N` suffix and a blank one a position name, so no data is lost; `headers` does the same:
+
+```nushell
+"n,n,\n1,2,3" | from csv | to nuon          # => [[n, "n_1", "column2"]; ["1", "2", "3"]]   (0.117: {n: 1, n: 2, "": 3})
+[[a b]; [x x] [1 2]] | headers | to nuon    # => [[x, "x_1"]; [1, 2]]
+```
+
+`migration.md` covers the break: a numeric `sort-by` or `math sum` on a CSV column now needs `into int` first, and `join` against an int column needs the same.
+
+### `to csv --quote` / `--escape` (v0.118)
+
+The same flags as `from csv`: a different quote character, and an escape character instead of a doubled quote.
+
+```nushell
+[[a b]; ['x"y' "p,q"]] | to csv                 # => a,b / "x""y","p,q"
+[[a b]; ['x"y' "p,q"]] | to csv --quote "'"     # => a,b / x"y,'p,q'
+[[a b]; ['x"y' "p,q"]] | to csv --escape '\'    # => a,b / "x\"y","p,q"
+```
+
+### `from xml --namespaces` (v0.118)
+
+Keeps the prefixes in tag and attribute names, and adds the `xmlns` keys to `attributes`, so `from xml --namespaces | to xml` keeps the namespaces.
+Without the flag the output is as before.
+
+```nushell
+'<a xmlns:dc="http://x"><dc:creator>me</dc:creator></a>' | from xml --namespaces | get content.0.tag   # => dc:creator   (no flag: creator)
+```
+
+### Faster `open` / `save` on big JSON, CSV, YAML, TOML (v0.118)
+
+`from json`, `to json`, `to csv`, `to tsv`, `from yaml`, `to yaml` and `from toml` copy less between the parser and Nushell values.
+The release notes measure a 139 MB JSON table: `open` 1.50 s → 1.19 s, `save` 1.81 s → 1.00 s, CSV `save` 2.13 s → 1.05 s (release notes only).
+`save` also joins small chunks of a stream into fewer writes.
+`from json` without `--strict` rejects input nested more than 1024 levels deep.
+
 ### KDL format support (v0.114, reworked v0.115)
 
 `from kdl` / `to kdl`.
@@ -1462,15 +1828,30 @@ Nu type annotations survive the round trip, the same way YAML tags do:
 '%A3%20rates' | url decode --binary | decode iso-8859-1 # binary output opt-in
 ```
 
-### `save` preserves TOML comments and formatting (v0.113)
+### `save` preserves TOML comments and formatting (v0.113, changed keys v0.118)
 
 Round-tripping a TOML file no longer strips comments, blank lines, or inline-table layout.
 `Cargo.toml` style files can now be programmatically edited without losing context.
 
 ```nushell
 open Cargo.toml | update package.version '1.1.0' | save --force Cargo.toml
-# comments above [package] and on untouched keys survive;
-# the trailing comment on the key you changed is dropped
+# version = "1.0.0" # bump me   becomes   version = "1.1.0" # bump me
+```
+
+Since 0.118 the trailing comment on a key you change survives too (0.117 dropped it).
+An edited array keeps its lines and the comment on each item: `update xs.0 5` on a multi-line `xs = [1, # one ...]` changes only the `1` (0.117 wrote `xs = [5, 2]`).
+When an edit adds or removes items next to a comment and Nushell cannot tell which item it belongs to, it drops that comment (release notes only).
+
+### `open` of several files gives one byte stream (v0.118)
+
+Files that stay byte streams chain like `cat`, so the result is not a list any more.
+A file with no final newline runs into the first line of the next file under `lines`.
+For one value per file, open each one.
+
+```nushell
+open a.txt b.txt | describe            # => byte stream   (0.117: list<string> (stream))
+open a.txt b.txt | lines               # => [a, b]
+[a.txt b.txt] | each { open $in }      # => ["a\n", "b\n"]
 ```
 
 ### `save --force` creates missing parent directories (v0.116)
@@ -1499,6 +1880,8 @@ open .env | load-env                 # loads the variables
 ```
 
 `load-env`, `with-env` and `FOO=bar cmd` now apply `$env.ENV_CONVERSIONS`, so a string `PATH` becomes a list.
+Since 0.118 a plain `$env.NAME = 'text'` runs the `from_string` closure of its `ENV_CONVERSIONS` entry too (0.117 kept the string).
+`PATH` has no entry there, so `$env.PATH = '/bin:/usr/bin'` stays a string: assign a list, or use `load-env`.
 A `.env` file that is not `KEY=value` lines now fails to open; read it with `open --raw`.
 `migration.md` covers both breaks.
 
@@ -1584,13 +1967,20 @@ source $file  # no-op when null
 
 ## Standard Library (`std`, `std-rfc`)
 
-### `std/clip` — clipboard (v0.106, promoted from std-rfc)
+### Clipboard: `clip copy` / `clip paste` built in (v0.118), `std/clip` (v0.106)
+
+Since 0.118 `clip copy` and `clip paste` are builtins that use the system clipboard, with no `use`.
+`use std/clip` adds the OSC 52 commands `clip copy52` and `clip paste52`, which go through the terminal and so work over SSH.
+`clip paste` returns an empty or whitespace-only clipboard as text; it used to fail with `Clipboard is empty.` (release notes only).
 
 ```nushell
-use std/clip
-'data' | clip copy
+'data' | clip copy        # not run: needs a system clipboard
 clip paste
+use std/clip
+'data' | clip copy52      # through the terminal
 ```
+
+On Windows `"text" | clip` is a parse error now; write `clip copy`, or `^clip` for `clip.exe` (`migration.md`).
 
 ### `std-rfc/iter recurse` — recursive descent (v0.105)
 
@@ -1742,6 +2132,27 @@ $env.config.table.mode = 'single'   # thin lines, sharp corners
 $env.config.table.mode = 'double'   # double-line box drawing
 ```
 
+### `table --no-headers`, striped rows (v0.118)
+
+`table --no-headers` draws a table without the column names and without the repeated footer.
+
+```nushell
+[[a b]; [1 2]] | table --no-headers | ansi strip
+# => ╭───┬───┬───╮
+# => │ 0 │ 1 │ 2 │
+# => ╰───┴───┴───╯
+```
+
+`$env.config.table.striped = true` draws every other row on a different background, made from `color_config.row_stripe_bg`.
+`table.stripe_blend` (0.0 to 1.0) sets its strength, or `color_config.row_stripe_alt` sets the color.
+Stripes show only where colors are on: a script whose output is not a terminal gets them from `table` only with `$env.config.use_ansi_coloring = true`.
+`terminal-background` from `std/config` reads the background color of the terminal; call it once at start-up, not at each prompt (release notes only).
+
+```nushell
+$env.config.table.striped = true
+$env.config.color_config.row_stripe_bg = '#282c34'
+```
+
 ### `config use-colors` (v0.102)
 
 ```nushell
@@ -1775,10 +2186,33 @@ With `--fail-if-exists` it errors (`File exists`) — a cheap lock or "run once"
 try { mkdir --fail-if-exists .lock } catch { error make 'another run is active' }
 ```
 
-### `idx` — in-memory filesystem index (v0.113)
+### `glob --relative-paths` (v0.118)
+
+For a relative pattern, `glob --relative-paths` (`-r`) returns paths relative to the current directory instead of absolute ones.
+That replaces `glob … | path relative-to $env.PWD`.
+An absolute pattern, a `~/` pattern and a Windows drive pattern such as `D:*` still give absolute paths.
+
+```nushell
+glob subdir/*.txt                            # absolute paths
+glob --relative-paths subdir/*.txt | sort    # => ["subdir/a.txt", "subdir/b.txt"]   (0.117: no flag)
+```
+
+`glob --exclude` takes absolute and `~/` patterns now too, and `glob --no-dir` / `--no-file` judge a symlink by its target (release notes only).
+
+### `cp --link`, `mv --exact` (v0.118)
+
+`cp --link` (`-l`) makes hard links instead of copies; `cp --link --recursive` links a whole tree.
+It does not combine with `--update`.
+`mv --exact` replaces an empty directory at the target instead of moving into it, like GNU `mv --no-target-directory`; a target that is not empty is an error.
+
+```nushell
+cp --link src.txt lnk.txt     # src.txt now has 2 links
+mkdir src dst; mv --exact src dst   # dst is the old src, not dst/src
+```
+
+### `idx` — in-memory filesystem index (v0.113, `save` / `load` v0.118)
 
 Fast fuzzy file/path lookup and content search backed by an in-process index.
-Persisted with `export`/`import`.
 
 ```nushell
 idx init ~/repos                       # build index
@@ -1791,7 +2225,7 @@ idx drop                               # free memory
 
 0.114 refinements: `idx init` content-indexes by default; hits print relative to cwd; `idx search` takes `[` / `?` literally (globs still filter *which files* to search: `idx search pattern */tests/*`); and `--context 2` / `--context -3..5` adds surrounding lines to matches.
 
-0.115: `idx export` / `idx import` were removed — the index is in-memory only, so `idx init` is the single way to build it.
+0.115 removed `idx export` / `idx import`.
 Watching stays on by default (`--no-watch` disables it), and the new `idx watch` streams change events as rows of `{kind, path}`:
 
 ```nushell
@@ -1799,6 +2233,21 @@ idx init . --wait
 idx watch '**/*.rs' --ignore [target] | where kind == 'modified' | each {|e| lint $e.path }
 idx watch --max-events 1 --timeout 5sec   # terminate cleanly
 ```
+
+Since 0.118 `idx save <file>` writes the active index to a file, and `idx load <file> <path>` makes it the active index without a scan, in a later session.
+The file does not record its directory, so `idx load` needs the path again.
+A loaded index does not watch: files created or deleted after the save stay unseen until the next `idx init`, and `idx watch` fails with `idx watching is disabled`.
+After a Nushell upgrade `idx load` can reject an old file; run `idx init` and `idx save` again (release notes only).
+
+```nushell
+idx init project --wait
+idx save project-index.fff          # => {path, files, dirs, size} of the saved file
+# a later session:
+idx load project-index.fff project
+idx find main | to nuon             # => [[kind, relative_path, rank, score]; [file, "project/main.nu", 1, 70]]
+```
+
+A glob without a slash, such as `foo*`, now matches file names anywhere in the tree and no directories; `migration.md` has the change.
 
 ### `$env.NU_BACKTRACE = 1` (v0.103)
 

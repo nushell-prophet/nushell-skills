@@ -62,7 +62,7 @@ Direct reads use the sqlite column names (see *Schema gotcha* below).
 - `cwd` — string, absolute working directory
 - `duration` — duration
 - `exit_status` — int, 0 on success; `null` (like `duration`) when the command's end was never recorded, e.g. one still running
-- `idx` — int, row number in the returned table
+- `idx` — int, the sqlite `rowid`, the same number as `item_id`; not the row number in the returned table, so it can skip numbers
 
 ### Recipes
 

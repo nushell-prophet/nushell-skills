@@ -2,25 +2,25 @@
 
 ## Running Nushell from Bash (Agent Escaping)
 
-**⚠ `nu -c` is broken for `!=` and `!~`** — the Bash tool escapes `!` → `\!` before the shell sees it.
+**⚠ `nu --commands` (`nu -c`) is broken for `!=` and `!~`** — the Bash tool escapes `!` → `\!` before the shell sees it.
 Both single and double quotes are affected.
 This is not a bash issue — it happens at the tool level.
 
 ```bash
 # BROKEN: Bash tool turns != into \!=
-nu -c 'where status != "done"'     # → \!= → parse error
-nu -c "where name !~ 'test'"       # → \!~ → parse error
+nu --commands 'where status != "done"'     # → \!= → parse error
+nu --commands "where name !~ 'test'"       # → \!~ → parse error
 
 # SAFE: operators without ! work fine
-nu -c 'where status == "done"'     # ✓
-nu -c 'where name =~ "test"'       # ✓
-nu -c '"x" not-in ["y"]'           # ✓
+nu --commands 'where status == "done"'     # ✓
+nu --commands 'where name =~ "test"'       # ✓
+nu --commands '"x" not-in ["y"]'           # ✓
 ```
 
 **Fix 1 — inline heredoc** (preferred for short snippets):
 
 ```bash
-nu -c "$(cat << 'EOF'
+nu --commands "$(cat << 'EOF'
 if ($data | is-not-empty) { print 'has data' }
 $data | where name !~ 'skip'
 EOF
@@ -98,8 +98,9 @@ Its suite descriptor interpolates the name twice:
 ```
 
 The second one is a bare command call inside a block, so the parser reads every character.
-An apostrophe there opens a string that never closes, and **every test in the file** fails with `nu::parser::unexpected_eof` / "expected closing `'`".
-The error dump is the generated suite list, so nothing in it names the test that caused it:
+An apostrophe there opens a string that never closes, and **every test in the file** fails with `nu::parser::unclosed_delimiter` / "Unclosed delimiter."
+The error dump is the generated suite line, which holds every test name of the file.
+Only the `opens here` label under that line points at the quote that caused it:
 
 ```nushell
 # WRONG — takes the whole suite file down, 19 tests failing on one name
@@ -109,13 +110,20 @@ def "the endorsement reported is the record signer's" [] { ... }
 def 'the endorsement reported belongs to the record signer' [] { ... }
 ```
 
-Measured: `'` `` ` `` `"` `(` `)` `[` `]` `|` `#` and an unbalanced `{` each take the file down.
-A balanced `{a: 1}` and a `$var` happen to survive, because the parser matches the longest defined command name first — but a name carrying a code fragment is bad naming whether or not it parses, and the next generator to read that name need not be so forgiving.
+Measured on 0.117 and 0.118, one bad name next to one good test in the file:
 
-Since 0.117 the `def` itself fails with `Command name not supported.` in two more cases, which 0.116 defined and could never call:
+- every test in the file fails: `'` `` ` `` `"` `)` `]` and an unbalanced `{`;
+- only the test with that name fails: `|`;
+- both pass: a balanced `{a: 1}` and a `$var`, because the parser matches the longest defined command name first.
 
-- the first word is a number, a file size, a duration, a date or a range: `'2 items are merged'`, `'10kb file'`, `'1sec timeout'`, `'2024-01-01 report'`, `'1..3 range'`, `'nan handling'` — write `'merges 2 items'` (a word such as `null` or `true` is fine);
-- a space is doubled, leading or trailing: `'a  b'`, `'a b '`.
+A name that passes is still bad naming when it carries a code fragment, and the next generator that reads that name need not be so forgiving.
+
+In other cases the `def` itself fails, and nutest reports the whole file as an error before any test runs:
+
+- `(` or `[` in the name: `no space between name and parameters`;
+- `#`, `^` or `%` in the name: `Command name not supported.`;
+- since 0.117, also `Command name not supported.` when the first word is a number, a file size, a duration, a date or a range: `'2 items are merged'`, `'10kb file'`, `'1sec timeout'`, `'2024-01-01 report'`, `'1..3 range'`, `'nan handling'` — write `'merges 2 items'` (a word such as `null` or `true` is fine);
+- since 0.117, also when a space is doubled, leading or trailing: `'a  b'`, `'a b '`.
 
 Descriptive names are prose, and prose wants possessives and contractions.
 Rewrite them: `X's Y` → `the Y of X`, `doesn't` → `does not`, `cannot`/`is not` instead of `can't`/`isn't`.
@@ -165,6 +173,53 @@ nutest run-tests --path tests/ --match-suites 'test_commands' --returns table
 A well-built runner auto-detects its consumer: a terminal gets a human view (failures + a summary), a pipe or redirect gets JSON.
 Force with `--json` / `--pretty`; `--all` lists passing tests too.
 See `toolkit.md`, "Output Mode: auto-detect, failures-only", for the pattern and why `is-terminal --stdout` (not `$nu.is-interactive`) is the right signal.
+
+## Example Tests (`@example --result`)
+
+Since 0.118, `nu-check examples <module>` runs each `@example` of a module that has a `--result`, and returns one row per example.
+It takes a file, a directory or a module name, as `use` does.
+The columns are `command`, `description`, `example`, `status`, `expected` and `actual`.
+`status` is `pass`, `fail` (the output is not the `--result`) or `error` (the example did not parse or run; `actual` holds the error report).
+
+```nushell
+# mymod.nu
+@example "adds one" { 1 | add-one } --result 2
+@example "wrong result" { 1 | add-one } --result 3
+@example "has no result" { 1 | add-one }
+export def add-one [] { $in + 1 }
+```
+
+```nushell no-run
+nu-check examples mymod.nu | select command description status expected actual | to nuon
+# => [[command, description, status, expected, actual]; ["mymod add-one", "adds one", pass, 2, 2], ["mymod add-one", "wrong result", fail, 3, 2]]
+```
+
+- An example without `--result` does not run, so it is not tested.
+- `--result null` means that the example returns `null`.
+  Before 0.118 it counted as no `--result` (release notes only).
+- An example on a command that the module does not export gives no row.
+- An example that runs is real: it runs in the current directory, so a file that it writes stays on disk.
+- The command returns rows and exits 0 even when an example fails.
+  To fail a run, filter the rows.
+
+One nutest test can cover every example of a module, so a broken example fails the suite with the unit tests:
+
+```nushell
+use std/assert
+use std/testing *
+
+const MODULE = path self ../module  # the directory: a path to mod.nu would name the module `mod`
+
+@test
+def 'every example of the module returns its result' [] {
+    let bad = nu-check examples $MODULE | where status != pass
+    assert equal ($bad | get description) []
+}
+```
+
+The assertion names the descriptions of the examples that do not pass.
+An example with a parse error, such as a flag that the command does not have, gets the status `error` when it has a `--result`.
+Without a `--result` it gives no row, and only `nu-check` finds it: see "Not caught" in `debugging.md`.
 
 ## Snapshot/Integration Tests
 

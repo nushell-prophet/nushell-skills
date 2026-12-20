@@ -67,6 +67,9 @@ let x = 42
 $x  # → 42
 ```
 
+(v0.118) After each call the session frees the values that a later binding shadows, as the REPL does after each line; before, a long session kept every one of them in memory (source-checked).
+A command keeps the value that it uses: after `let x = 1; def f [] { $x }`, then `let x = 2`, then `f` returns `1` and `$x` returns `2`.
+
 **An edited module can stay stale** — the persistent state includes the loaded modules.
 When you edit a module, the old definition can keep being served, and `use module.nu` in the same command line does *not* reliably re-read the file — tested by bare name, by absolute directory and by direct path to `mod.nu`, all serving the stale copy.
 `use` is a parse-time keyword: the whole block is parsed before any of it runs, so `save` then `use` in one block cannot work either.
@@ -78,6 +81,17 @@ The same staleness applies to a long-lived interactive REPL, not just this MCP s
 **Structured output** — native Nushell commands return NUON, not text.
 No need to pipe to `to json`.
 Since 0.114 the evaluation result is emitted as NUON directly (previously it was wrapped as an escaped string inside the response — 0.114 also uses raw strings `r#'...'#` to cut escaping), and success/error responses are additionally exposed as MCP `structuredContent` JSON for clients that support structured tool output.
+
+(v0.118) A list of one item stays a list, in the response and in `$history`: `[{a: 1}]` gives `output: [[a]; [1]]`.
+0.117 returned and stored that item alone, `{a: 1}`.
+
+(v0.118) An error from parse-time evaluation carries the fields of the evaluation error: `const x = (1 / 0)` gives `{code: "nu::shell::division_by_zero", msg: "Division by zero.", labels: [...]}`.
+In 0.117 `msg` held the whole rendered error report, and the label said only `Encountered error during parse-time evaluation`.
+
+**Only the last statement's output comes back** (v0.118) — in `^echo early; 'last'` the response holds `last`.
+An external in an earlier statement, and `print`, write to the stderr of the server process, which the client usually does not show.
+To get several results back, make them one value in the last statement: `{a: (^cmd1 | str trim), b: (^cmd2 | str trim)}`.
+In 0.117 such an external wrote to stdout, into the protocol stream, and a client that reads one JSON message per line got a line that is not JSON.
 
 **History** — `$history` is a `list<any>` with the output of every earlier `evaluate` call.
 Each response carries `history_index`; read that result back by its index:
@@ -109,6 +123,15 @@ Use `$history` for the previous result.
 
 **The session is not interactive** (v0.117) — `$nu.is-interactive` is `false` in `nu --mcp`; in 0.116 it was `true` (source-checked).
 The server still loads `env.nu`, `config.nu` and the autoload files, but config code behind `if $nu.is-interactive` no longer runs.
+
+**Startup files cannot use stdin or stdout** (v0.118) — over stdio both streams carry the protocol.
+
+- An external in `env.nu` or `config.nu` writes to stderr and gets no stdin; in 0.117 an external in `config.nu` wrote into the protocol stream.
+- `input` there fails with `Interactive input is unavailable in this context` (0.117: a plain `I/O error`); wrap it in `try` or keep it behind `if $nu.is-interactive`.
+- The server no longer waits at startup for a process that the last line of a startup file leaves in the background: with `^sh -c 'sleep 4 &'` as the last line of `config.nu`, the reply to `initialize` came after 0.03 s, where 0.117 took 4 s.
+- `$env.PATH` is a list in the startup files and in `evaluate`, as in the REPL; in 0.117 it stayed a string there.
+
+In an `evaluate` call, as in 0.117, `input` fails with a plain `I/O error`, and an external that reads stdin gets end of input at once: `^sh -c "cat; echo done"` returns `"done\n"`.
 
 **Truncation** — on by default: when the output is larger than 10kib, the response carries `note: "output truncated, full result in $history.<n>"` instead of `output`.
 Adjust the limit with `$env.NU_MCP_OUTPUT_LIMIT`; `0b` turns truncation off:

@@ -1,6 +1,6 @@
 # Regex Flavor: fancy-regex
 
-Nushell's built-in regex engine is [`fancy-regex`](https://docs.rs/fancy-regex) (0.20 as of Nushell 0.117, source-checked in its `Cargo.lock`), **not** the Rust `regex` crate.
+Nushell's built-in regex engine is [`fancy-regex`](https://docs.rs/fancy-regex) (0.21 as of Nushell 0.118, source-checked in its `Cargo.lock`), **not** the Rust `regex` crate.
 Nushell switched in 0.67 ([#6227](https://github.com/nushell/nushell/pull/6227)) and has stayed on it since.
 
 This matters because most "Rust regex" advice says lookaround and backreferences are impossible.
@@ -37,6 +37,18 @@ $lines | where $it =~ '^(?!\s*#)'
 $text | str replace --all --regex '\b(\w+) \1\b' '$1'
 ```
 
+## Changed in 0.118 (fancy-regex 0.20.0 → 0.21.0)
+
+The new engine version fixes several features above, so the same pattern can match differently than in 0.117:
+
+- An inline flag inside a group ends with the group: `'aBC' =~ '(a(?i)b)c'` is `false`, and was `true`.
+- A positive lookahead is atomic, as in PCRE: once it matched, a later failure does not try it another way.
+  `'xx' =~ '(?=x|(x))\1x'` is `false`, and was `true`.
+- In a conditional, a group of alternatives is the whole true branch: `(x)?(?(1)(?:a|b))` matches `xb` and not `b`, where 0.117 read it as `(?(1)a|b)`.
+- A repeated group that a backreference reads is no longer folded into one iteration: `'aaaa' | parse --regex '(a+)+\1'` captures `a`, and captured `aa`; `'12,2' =~ '^(?:(\d+)+,)\1$'` is `true`, and was `false`.
+- A backreference or a conditional inside the group that it refers to sees the previous capture of the group: `'a' =~ '^((?(1)b|a))$'` is `true`, and was `false`.
+- `'abc' =~ '(b*)(?<!\1)c'` and `'aaa' =~ '(z)?(?>a*(?(1)x))a'` are `false`, and were `true`.
+
 ## Where the fancy engine applies
 
 `=~` / `!~` (and their `like` / `not-like` aliases), `where` with those operators, and every `--regex` flag in the core commands:
@@ -45,6 +57,9 @@ $text | str replace --all --regex '\b(\w+) \1\b' '$1'
 
 (v0.117) `find --regex … --only-matching` returns only the matched text, one string per match, across all input rows — the `grep -o` of Nushell.
 It returns the whole match, so a capture group does not narrow it; `\K` and lookaround do: `'key=val; key=other' | find --regex 'key=\K\w+' --only-matching` → `[val, other]`.
+
+(v0.118) An alias that ends with `--regex` takes the pattern from the first word after it: after `alias myfind = find --no-highlight --regex`, `["file.txt" "x"] | myfind "txt$"` returns `["file.txt"]`.
+In 0.117 the flag got no value, so `myfind` searched for the literal text `txt$` and returned `[]` with no error.
 
 `str escape-regex` escapes a literal string for all of the above — use it whenever a pattern is built from user input or a file path.
 

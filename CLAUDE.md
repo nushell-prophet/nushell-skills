@@ -38,8 +38,8 @@ plugins/
         toolkit.md                 # toolkit.nu patterns, commit conventions
         mcp.md                     # nu --mcp server, tools, persistent state
         tui.md                     # tui command family: layout, data flow, hooks, tui debug
-        migration.md               # Breaking changes, renamed commands (0.100 -> 0.117)
-        enhancements.md            # New features for existing scripts (0.100 -> 0.117)
+        migration.md               # Breaking changes, renamed commands (0.100 -> 0.118)
+        enhancements.md            # New features for existing scripts (0.100 -> 0.118)
   nushell-literate-programming/
     .claude-plugin/plugin.json     # Plugin manifest
     output-styles/common-space.md  # Bundled "Common Space" output style
